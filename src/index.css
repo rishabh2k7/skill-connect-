@@ -1,0 +1,96 @@
+@import 'tailwindcss';
+
+@theme {
+  --font-sans: 'Inter', ui-sans-serif, system-ui, -apple-system, 'Segoe UI', sans-serif;
+
+  /* Neutral scale — greys only, no colour */
+  --color-ink: #111111;
+  --color-ink-soft: #444444;
+  --color-ink-mute: #6b6b6b;
+  --color-ink-faint: #8e8e8e;
+  --color-line: #e6e6e6;
+  --color-line-strong: #d0d0d0;
+  --color-paper: #ffffff;
+  --color-paper-sunken: #f7f7f7;
+  --color-paper-hover: #f2f2f2;
+
+  /* Functional feedback only */
+  --color-danger: #b3261e;
+  --color-danger-surface: #fdf2f1;
+  --color-success: #146c2e;
+  --color-success-surface: #f1f8f3;
+
+  --radius-card: 12px;
+
+  --ease-standard: cubic-bezier(0.2, 0, 0, 1);
+  --duration-fast: 150ms;
+  --duration-base: 220ms;
+}
+
+@layer base {
+  html {
+    -webkit-text-size-adjust: 100%;
+  }
+
+  body {
+    background: var(--color-paper);
+    color: var(--color-ink);
+    font-family: var(--font-sans);
+    font-synthesis-weight: none;
+    text-rendering: optimizeLegibility;
+    -webkit-font-smoothing: antialiased;
+  }
+
+  /* Visible, consistent keyboard focus everywhere */
+  :focus-visible {
+    outline: 2px solid var(--color-ink);
+    outline-offset: 2px;
+    border-radius: 4px;
+  }
+
+  ::selection {
+    background: var(--color-ink);
+    color: var(--color-paper);
+  }
+
+  /* Respect the OS motion preference across every transition */
+  @media (prefers-reduced-motion: reduce) {
+    *,
+    *::before,
+    *::after {
+      animation-duration: 0.001ms !important;
+      animation-iteration-count: 1 !important;
+      transition-duration: 0.001ms !important;
+      scroll-behavior: auto !important;
+    }
+  }
+}
+
+@layer components {
+  .ow-surface {
+    background: var(--color-paper);
+    border: 1px solid var(--color-line);
+    border-radius: var(--radius-card);
+  }
+
+  .ow-sunken {
+    background: var(--color-paper-sunken);
+  }
+
+  .ow-skip {
+    position: absolute;
+    left: -9999px;
+    top: 0;
+    z-index: 100;
+  }
+
+  .ow-skip:focus {
+    left: 12px;
+    top: 12px;
+    background: var(--color-paper);
+    border: 1px solid var(--color-ink);
+    border-radius: var(--radius-card);
+    padding: 10px 16px;
+    font-weight: 500;
+  }
+}
