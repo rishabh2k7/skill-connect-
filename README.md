@@ -119,24 +119,12 @@ mic mode. It says “Mic mode activated”, then listens for a spoken command. I
 can open pages, search and filter jobs and people, change the theme, save jobs,
 start a job post and sign out. Tap the mic again to turn it off.
 
-The browser handles speech recognition. Use Chrome or Edge and allow mic access.
-The command parser works without an AI key. If speech recognition is not
-available, the button shows a short message.
+The first tap downloads a small Whisper speech model (about 100 MB). Later
+visits use the browser cache. Audio stays on the device; no speech is uploaded.
+Allow microphone access when the browser asks.
 
-For free-form AI commands, deploy the `site-assistant` function and add an
-OpenAI-compatible endpoint as a Supabase secret:
-
-```bash
-npx supabase functions deploy site-assistant --project-ref <project-ref>
-npx supabase secrets set \
-  AI_API_KEY=<provider-key> \
-  AI_MODEL=<model-name> \
-  AI_BASE_URL=https://api.openai.com/v1 \
-  --project-ref <project-ref>
-```
-
-The key stays in the Edge Function. The browser only sends the command. If the
-key is absent or the AI call fails, the assistant uses command mode.
+The command parser needs no AI key. If the model cannot load or the mic is
+blocked, the button shows a short message.
 
 ## What works
 

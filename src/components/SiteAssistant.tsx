@@ -1,23 +1,16 @@
 import { useCallback, useEffect, useRef, useState } from 'react'
-import { useLocation, useNavigate } from 'react-router-dom'
+import { useNavigate } from 'react-router-dom'
 import { listWorkers, saveJob, searchJobs, unsaveJob } from '../data/repository'
 import type { SearchFilters } from '../lib/search'
 import { writeFilters } from '../lib/search'
 import { useAuth } from '../lib/auth-context'
 import { useTheme } from '../lib/theme-context'
-import { getSupabase } from '../lib/supabase'
 import {
-  parseAssistantPlan,
   planLocalCommand,
   saveAssistantJobDraft,
   type AssistantAction,
-  type AssistantPlan,
 } from '../lib/assistant'
-import {
-  getSpeechRecognition,
-  speak,
-  type SpeechRecognitionLike,
-} from '../lib/speech'
+import { speak } from '../lib/speech'
 import { errorMessage } from '../lib/ui'
 
 const BASE_FILTERS: SearchFilters = {
@@ -29,6 +22,36 @@ const BASE_FILTERS: SearchFilters = {
   experience: '',
   sort: 'relevance',
   page: 1,
+}
+
+const RECORD_MS = 5000
+const LOOP_PAUSE_MS = 600
+
+type VoiceModule = typeof import('../lib/voice')
+
+let voiceModulePromise: Promise<VoiceModule> | null = null
+
+function loadVoiceModule(): Promise<VoiceModule> {
+  if (!voiceModulePromise) voiceModulePromise = import('../lib/voice')
+  return voiceModulePromise
+}
+
+function delay(ms: number): Promise<void> {
+  return new Promise((resolve) => window.setTimeout(resolve, ms))
+}
+
+function micErrorMessage(error: unknown): string | null {
+  if (error instanceof DOMException) {
+    if (error.name === 'NotAllowedError' || error.name === 'SecurityError') {
+      return 'Microphone is blocked. Allow mic access for this site, then tap the mic again.'
+    }
+    if (error.name === 'NotFoundError') return 'No microphone was found.'
+    if (error.name === 'NotReadableError') {
+      return 'The microphone is busy in another app.'
+    }
+    if (error.name === 'AbortError') return null
+  }
+  return null
 }
 
 function filtersWith(overrides: Partial<SearchFilters>): SearchFilters {
@@ -46,8 +69,7 @@ function MicIcon() {
 
 export function SiteAssistant() {
   const navigate = useNavigate()
-  const location = useLocation()
-  const { configured, user, profile, signOut } = useAuth()
+  const { configured, user, signOut } = useAuth()
   const { setTheme } = useTheme()
 
   const [active, setActive] = useState(false)
@@ -55,13 +77,13 @@ export function SiteAssistant() {
   const [status, setStatus] = useState('')
 
   const activeRef = useRef(false)
-  const mountedRef = useRef(true)
   const busyRef = useRef(false)
-  const recognitionRef = useRef<SpeechRecognitionLike | null>(null)
-  const restartRef = useRef<number | null>(null)
+  const loopingRef = useRef(false)
+  const modelLoadedRef = useRef(false)
+  const abortRef = useRef<AbortController | null>(null)
   const startRef = useRef<number | null>(null)
   const statusRef = useRef<number | null>(null)
-  const commandRef = useRef<(text: string) => void>(() => {})
+  const executeRef = useRef<(text: string) => Promise<void>>(async () => {})
 
   const showStatus = useCallback((text: string, ms = 4000) => {
     if (statusRef.current) window.clearTimeout(statusRef.current)
@@ -71,28 +93,25 @@ export function SiteAssistant() {
     }
   }, [])
 
-  async function askAi(message: string): Promise<AssistantPlan | null> {
-    if (!configured) return null
-    const supabase = getSupabase()
-    if (!supabase) return null
+  const stopMic = useCallback(
+    (message = 'Mic mode off.', ms = 2500) => {
+      activeRef.current = false
+      setActive(false)
+      setListening(false)
 
-    try {
-      const { data, error } = await supabase.functions.invoke('site-assistant', {
-        body: {
-          message,
-          context: {
-            pathname: location.pathname,
-            signedIn: Boolean(user),
-            role: profile?.role ?? null,
-          },
-        },
-      })
-      if (error) return null
-      return parseAssistantPlan(data)
-    } catch {
-      return null
-    }
-  }
+      if (startRef.current) {
+        window.clearTimeout(startRef.current)
+        startRef.current = null
+      }
+
+      abortRef.current?.abort()
+      abortRef.current = null
+
+      if ('speechSynthesis' in window) window.speechSynthesis.cancel()
+      if (message) showStatus(message, ms)
+    },
+    [showStatus],
+  )
 
   async function toggleSaved(query: string, save: boolean): Promise<string> {
     if (!configured) return 'Connect Supabase first to save jobs.'
@@ -194,15 +213,9 @@ export function SiteAssistant() {
     busyRef.current = true
 
     try {
-      let result = planLocalCommand(transcript)
-
-      if (!result.matched) {
-        const aiPlan = await askAi(transcript)
-        if (aiPlan) result = aiPlan
-      }
-
-      const notes = await runActions(result.actions)
-      const reply = [result.reply, ...notes].filter(Boolean).join(' ').trim()
+      const plan = planLocalCommand(transcript)
+      const notes = await runActions(plan.actions)
+      const reply = [plan.reply, ...notes].filter(Boolean).join(' ').trim()
       if (reply) showStatus(reply, 5000)
     } catch (error) {
       showStatus(`I could not do that. ${errorMessage(error)}`, 6000)
@@ -212,162 +225,126 @@ export function SiteAssistant() {
   }
 
   useEffect(() => {
-    commandRef.current = (text) => {
-      void executeCommand(text)
-    }
+    executeRef.current = executeCommand
   })
 
-  const buildRecognition = useCallback((): SpeechRecognitionLike | null => {
-    const Constructor = getSpeechRecognition()
-    if (!Constructor) return null
-
-    const recognition = new Constructor()
-    recognition.lang = 'en-IN'
-    recognition.continuous = true
-    recognition.interimResults = true
-    recognition.maxAlternatives = 1
-
-    recognition.onstart = () => {
-      if (mountedRef.current) setListening(true)
-    }
-
-    recognition.onend = () => {
-      if (!mountedRef.current) return
-      setListening(false)
-      if (!activeRef.current) return
-
-      if (restartRef.current) window.clearTimeout(restartRef.current)
-      restartRef.current = window.setTimeout(() => {
-        if (!activeRef.current) return
-        try {
-          recognition.start()
-        } catch {
-          // The engine was already restarted.
-        }
-      }, 450)
-    }
-
-    recognition.onerror = (event) => {
-      if (!mountedRef.current) return
-
-      if (event.error === 'not-allowed' || event.error === 'service-not-allowed') {
-        activeRef.current = false
-        setActive(false)
-        setListening(false)
-        showStatus(
-          'Microphone is blocked. Allow mic access for this site in your browser.',
-          8000,
-        )
-        return
-      }
-
-      if (event.error === 'network') {
-        activeRef.current = false
-        setActive(false)
-        setListening(false)
-        showStatus('The voice service is not reachable. Try Chrome.', 8000)
-        return
-      }
-
-      if (event.error === 'audio-capture') {
-        activeRef.current = false
-        setActive(false)
-        setListening(false)
-        showStatus('No microphone was found.', 6000)
-        return
-      }
-
-      if (event.error === 'no-speech' || event.error === 'aborted') return
-
-      showStatus('I could not hear that. Try again.', 5000)
-    }
-
-    recognition.onresult = (event) => {
-      for (let index = event.resultIndex; index < event.results.length; index += 1) {
-        const result = event.results[index]
-        if (!result?.isFinal) continue
-        const transcript = result[0]?.transcript?.trim()
-        if (!transcript) continue
-        showStatus(`“${transcript}”`, 4500)
-        commandRef.current(transcript)
-      }
-    }
-
-    return recognition
-  }, [showStatus])
-
-  const startListening = useCallback(() => {
-    if (!activeRef.current) return
-
-    const recognition = recognitionRef.current ?? buildRecognition()
-    if (!recognition) {
-      activeRef.current = false
-      setActive(false)
-      showStatus('Voice is not supported in this browser. Try Chrome.', 8000)
-      return
-    }
-
-    recognitionRef.current = recognition
+  const runMicLoop = useCallback(async () => {
+    if (loopingRef.current) return
+    loopingRef.current = true
 
     try {
-      recognition.start()
-    } catch {
-      // Starting a running recognizer throws; the current session is fine.
+      let voice: VoiceModule
+
+      try {
+        showStatus('Mic mode activated. Loading voice…', 0)
+        voice = await loadVoiceModule()
+        if (!activeRef.current) return
+
+        if (!modelLoadedRef.current) {
+          let lastPercent = -1
+          await voice.loadVoiceModel((progress) => {
+            if (!activeRef.current) return
+            const percent = progress.percent
+            if (typeof percent !== 'number' || percent === lastPercent) return
+            lastPercent = percent
+            showStatus(`Loading voice model… ${percent}% (first time only)`, 0)
+          })
+          modelLoadedRef.current = true
+          if (!activeRef.current) return
+          showStatus('Voice ready. Say a command.', 3000)
+        }
+      } catch (error) {
+        console.error('Voice model failed to load', error)
+        if (activeRef.current) {
+          stopMic(
+            'The voice model could not load. Check your connection and tap the mic again.',
+            8000,
+          )
+        }
+        return
+      }
+
+      while (activeRef.current) {
+        const controller = new AbortController()
+        abortRef.current = controller
+        setListening(true)
+
+        let blob: Blob
+        try {
+          blob = await voice.recordCommand(RECORD_MS, controller.signal)
+        } catch (error) {
+          setListening(false)
+          if (!activeRef.current) break
+
+          const message = micErrorMessage(error)
+          if (message) {
+            stopMic(message, 8000)
+            break
+          }
+
+          if (error instanceof DOMException && error.name === 'AbortError') break
+
+          showStatus('I could not use the microphone. Try again.', 4000)
+          await delay(800)
+          continue
+        } finally {
+          if (abortRef.current === controller) abortRef.current = null
+        }
+
+        if (!activeRef.current) break
+        setListening(false)
+        showStatus('Thinking…', 0)
+
+        try {
+          const transcript = await voice.transcribeAudio(blob)
+          if (!activeRef.current) break
+
+          if (!transcript) {
+            showStatus('I did not hear that. Try again.', 3000)
+          } else {
+            await executeRef.current(transcript)
+          }
+        } catch (error) {
+          if (!activeRef.current) break
+          console.error('Voice transcription failed', error)
+          showStatus('I could not understand that. Try again.', 4000)
+        }
+
+        if (!activeRef.current) break
+        await delay(LOOP_PAUSE_MS)
+      }
+    } finally {
+      loopingRef.current = false
+      setListening(false)
     }
-  }, [buildRecognition, showStatus])
+  }, [showStatus, stopMic])
 
   const toggleMic = useCallback(() => {
     if (activeRef.current) {
-      activeRef.current = false
-      setActive(false)
-      setListening(false)
-
-      if (restartRef.current) window.clearTimeout(restartRef.current)
-      if (startRef.current) window.clearTimeout(startRef.current)
-
-      try {
-        recognitionRef.current?.abort()
-      } catch {
-        // Ignore a recognizer that never started.
-      }
-
-      if ('speechSynthesis' in window) window.speechSynthesis.cancel()
-      showStatus('Mic mode off.', 2500)
-      return
-    }
-
-    if (!getSpeechRecognition()) {
-      showStatus('Voice is not supported in this browser. Try Chrome.', 8000)
+      stopMic()
       return
     }
 
     activeRef.current = true
     setActive(true)
-    showStatus('Mic mode activated. Say a command.', 4500)
+    showStatus('Mic mode activated. Say a command.', 4000)
     speak('Mic mode activated.')
 
+    if (startRef.current) window.clearTimeout(startRef.current)
     startRef.current = window.setTimeout(() => {
-      if (activeRef.current) startListening()
-    }, 900)
-  }, [showStatus, startListening])
+      startRef.current = null
+      if (activeRef.current) void runMicLoop()
+    }, 1200)
+  }, [runMicLoop, showStatus, stopMic])
 
   useEffect(() => {
-    mountedRef.current = true
-
     return () => {
-      mountedRef.current = false
       activeRef.current = false
 
-      if (restartRef.current) window.clearTimeout(restartRef.current)
       if (startRef.current) window.clearTimeout(startRef.current)
       if (statusRef.current) window.clearTimeout(statusRef.current)
 
-      try {
-        recognitionRef.current?.abort()
-      } catch {
-        // The recognizer was already closed.
-      }
-
+      abortRef.current?.abort()
       if ('speechSynthesis' in window) window.speechSynthesis.cancel()
     }
   }, [])
