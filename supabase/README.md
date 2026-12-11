@@ -1,4 +1,4 @@
-# OPENWORK backend
+# SKILL CONNECT backend
 
 Supabase backend for the OPENWORK marketplace: Postgres schema with row-level
 security, seed data, a private resume bucket, and four Edge Functions for the
@@ -9,6 +9,7 @@ actions that need server-side checks.
 | Path | Purpose |
 | --- | --- |
 | `migrations/20261120090000_init.sql` | Enums, tables, indexes, triggers, RLS policies, storage bucket |
+| `migrations/20261211090000_public_directory.sql` | Anonymous public-profile reads and applicant-profile reads for job owners |
 | `seed.sql` | 16 categories and 12 demo jobs (flagged `is_demo`) |
 | `functions/apply-to-job` | Validated application submission; refuses demo jobs and duplicates |
 | `functions/manage-job` | Employer job create (`POST`) and update (`PATCH`) |
@@ -141,9 +142,11 @@ resume URL.
 
 ## Security notes
 
-- RLS is enabled on every table. Reads of draft jobs and non-public worker
-  profiles are restricted to their owners; applications are visible only to
-  the applicant and the job owner.
+- RLS is enabled on every table. Published worker profiles are public and
+  readable without an account; non-public profiles are restricted to their
+  owner and to employers reviewing that person's application. Draft jobs are
+  restricted to their poster. Applications are visible only to the applicant
+  and the job owner.
 - Workers cannot apply to their own jobs, demo jobs, or closed jobs at the
   database layer, not just in the function.
 - `applications.job_id` and `applications.worker_id` are immutable via trigger.

@@ -86,7 +86,7 @@ export function writeFilters(filters: Partial<SearchFilters>): string {
   if (merged.sort !== DEFAULTS.sort) params.set('sort', merged.sort)
   if (merged.page > 1) params.set('page', String(merged.page))
   const qs = params.toString()
-  return qs ? `/search?${qs}` : '/search'
+  return qs ? `/jobs?${qs}` : '/jobs'
 }
 
 export function activeFilterCount(filters: SearchFilters): number {
@@ -196,6 +196,14 @@ export function timeAgo(iso: string): string {
   if (days <= 0) return 'Today'
   if (days === 1) return 'Yesterday'
   if (days < 7) return `${days} days ago`
-  if (days < 30) return `${Math.floor(days / 7)} weeks ago`
-  return `${Math.floor(days / 30)} months ago`
+  if (days < 30) {
+    const weeks = Math.floor(days / 7)
+    return `${weeks} ${weeks === 1 ? 'week' : 'weeks'} ago`
+  }
+  if (days < 365) {
+    const months = Math.floor(days / 30)
+    return `${months} ${months === 1 ? 'month' : 'months'} ago`
+  }
+  const years = Math.floor(days / 365)
+  return `${years} ${years === 1 ? 'year' : 'years'} ago`
 }

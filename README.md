@@ -1,39 +1,155 @@
-# React + TypeScript + Vite
+# Skill Connect
 
-This template provides a minimal setup to get React working in Vite with HMR and some Oxlint rules.
+A two-sided marketplace for everyday work. Employers post clear briefs with a
+rate and a place. Workers publish a profile that travels with every
+application. Ratings are earned after a completed job.
 
-Currently, two official plugins are available:
+The frontend is a React + TypeScript single-page app built with Vite. Supabase
+provides authentication, Postgres with row-level security, file storage for
+resumes, and Edge Functions for the actions that need server-side checks.
 
-- [@vitejs/plugin-react](https://github.com/vitejs/vite-plugin-react/blob/main/packages/plugin-react) uses [Oxc](https://oxc.rs)
-- [@vitejs/plugin-react-swc](https://github.com/vitejs/vite-plugin-react/blob/main/packages/plugin-react-swc) uses [SWC](https://swc.rs/)
+## Stack
 
-## React Compiler
+- React 19, React Router 7, TypeScript, Vite
+- Supabase: Auth, Postgres, Storage, Edge Functions (Deno)
+- Plain CSS with a dark editorial design system (`src/index.css`,
+  `src/App.css`); Tailwind is loaded only for theme and font tokens
+- Oxlint for linting
 
-The React Compiler is not enabled on this template because of its impact on dev & build performances. To add it, see [this documentation](https://react.dev/learn/react-compiler/installation).
+## Run locally
 
-## Expanding the Oxlint configuration
-
-If you are developing a production application, we recommend enabling type-aware lint rules by installing `oxlint-tsgolint` and editing `.oxlintrc.json`:
-
-```json
-{
-  "$schema": "./node_modules/oxlint/configuration_schema.json",
-  "plugins": ["react", "typescript", "oxc"],
-  "options": {
-    "typeAware": true
-  },
-  "rules": {
-    "react/rules-of-hooks": "error",
-    "react/only-export-components": ["warn", { "allowConstantExport": true }]
-  }
-}
+```bash
+npm install
+cp .env.example .env    # fill in the two Supabase values
+npm run dev
 ```
 
-See the [Oxlint rules documentation](https://oxc.rs/docs/guide/usage/linter/rules) for the full list of rules and categories.
+Open <http://127.0.0.1:5173>.
 
-## Backend
+Without `VITE_SUPABASE_URL` and `VITE_SUPABASE_ANON_KEY` the app runs in demo
+mode: it shows the built-in demo jobs and workers from `src/data/demo.ts`.
+Accounts, saving and applications need Supabase, and demo jobs never accept
+applications.
 
-The Supabase schema, RLS policies, seed data and Edge Functions live in
-[`supabase/`](supabase/README.md). Copy [`.env.example`](.env.example) to
-`.env` with your project URL and anon key, then follow the setup notes in the
-backend README.
+Checks:
+
+```bash
+npm run lint
+npm run build
+npm run preview   # serve the production build on http://127.0.0.1:4173
+```
+
+## Supabase setup
+
+The schema, RLS policies, seed data and Edge Functions live in
+[`supabase/`](supabase/README.md). The short version:
+
+1. Create a project at <https://supabase.com/dashboard>.
+2. Link the project and push the migrations:
+
+   ```bash
+   npx supabase login
+   npx supabase link --project-ref <project-ref>
+   npx supabase db push
+   ```
+
+3. Run `supabase/seed.sql` once in the dashboard SQL editor. `db push` does
+   not run seed files. The seed loads the 16 categories and 12 demo jobs.
+4. Deploy the Edge Functions:
+
+   ```bash
+   npx supabase functions deploy apply-to-job manage-job resume-upload-url resume-download-url
+   ```
+
+5. Set the allowed frontend origin for CORS:
+
+   ```bash
+   npx supabase secrets set APP_ORIGINS=https://your-site.example
+   ```
+
+6. In **Authentication → URL Configuration**, set the site URL and redirect
+   URLs to the deployed origin.
+7. Put the project URL and anon key in `.env`:
+
+   ```bash
+   VITE_SUPABASE_URL=https://<project-ref>.supabase.co
+   VITE_SUPABASE_ANON_KEY=<anon-key>
+   ```
+
+Never put the service-role key in the frontend environment. Only the anon key
+belongs in the browser bundle.
+
+## Deploy the frontend
+
+The app is static after `npm run build`; the output is in `dist/`. This
+project does not include a hosting configuration file. Any static host works —
+for example Vercel, Netlify, Cloudflare Pages or GitHub Pages.
+
+Two things are required:
+
+1. **Build settings:** build command `npm run build`, output directory
+   `dist`, Node.js 20 or newer.
+2. **Environment variables:** set `VITE_SUPABASE_URL` and
+   `VITE_SUPABASE_ANON_KEY` in the hosting dashboard before the build. Vite
+   inlines `VITE_*` values at build time, so change them with a new build, not
+   at runtime.
+3. **SPA rewrite:** every route must serve `index.html`, because routing is
+   client-side. Without the rewrite, opening `/jobs` directly returns 404.
+
+Rewrite rule examples:
+
+```text
+# Netlify (_redirects)
+/*  /index.html  200
+
+# Vercel (vercel.json)
+{ "rewrites": [{ "source": "/(.*)", "destination": "/index.html" }] }
+
+# Cloudflare Pages (_redirects)
+/*  /index.html  200
+```
+
+Add the deployed origin to `APP_ORIGINS` (step 5 above) and to the Supabase
+Auth URL configuration, then redeploy the functions if the origin changes.
+
+## What works
+
+- Dark and light themes with the same monochrome palette; the choice is saved
+  in the browser
+- Public job board with keyword, place, category, arrangement, employment
+  type, experience and sort filters, plus pagination
+- Public people directory with keyword, skill, place and availability filters
+- Job detail pages with save-to-account and worker applications, including an
+  optional PDF/DOC/DOCX resume
+- Email/password sign-up and sign-in, with a worker or employer role
+- Worker account: public profile, resume, saved jobs, application status
+- Employer mode: post and edit jobs, open or close listings, review applicants,
+  download resumes and move applications through submitted → reviewing →
+  shortlisted → hired or rejected
+- Row-level security for drafts, saved jobs, applications and resumes
+
+## Project layout
+
+```text
+src/
+  components/     Layout, job card, shared state blocks, employer gate
+  config/         Brand copy and navigation
+  data/           Types, demo data, Supabase data layer
+  lib/            Auth context, Supabase client, search filters, helpers
+  pages/          Home, board, job detail, people, auth, account, employer
+supabase/
+  migrations/     Schema, RLS and storage policies
+  seed.sql        Categories and demo jobs
+  functions/      apply-to-job, manage-job, resume upload/download
+```
+
+## Limits
+
+- No payments, messaging, notifications or reviews yet. Ratings are shown as
+  marketing copy, not stored data.
+- Employer mode is self-declared in `profiles.role`. Put it behind an admin
+  check before treating the role as a trust signal.
+- Analytics, moderation and abuse rate limits are not implemented.
+
+See [`supabase/README.md`](supabase/README.md) for backend contracts and
+security notes.
