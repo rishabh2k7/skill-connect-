@@ -2,35 +2,19 @@ import { useEffect, useState } from 'react'
 import { Link, NavLink, Outlet, useLocation } from 'react-router-dom'
 import { brand, footer, nav } from '../config/brand'
 import { useAuth } from '../lib/auth-context'
+import { useTheme } from '../lib/theme-context'
 import { displayName, initials } from '../lib/ui'
-
-type Theme = 'dark' | 'light'
-
-function readTheme(): Theme {
-  return document.documentElement.dataset.theme === 'light' ? 'light' : 'dark'
-}
+import { SiteAssistant } from './SiteAssistant'
 
 export function Layout() {
   const { configured, loading, user, profile, signOut } = useAuth()
   const [menuOpen, setMenuOpen] = useState(false)
-  const [theme, setTheme] = useState<Theme>(readTheme)
+  const { theme, toggleTheme } = useTheme()
   const location = useLocation()
 
   useEffect(() => {
     setMenuOpen(false)
   }, [location.pathname])
-
-  useEffect(() => {
-    document.documentElement.dataset.theme = theme
-    try {
-      localStorage.setItem('sk-theme', theme)
-    } catch {
-      // Storage can be blocked; the theme still applies for this visit.
-    }
-    document
-      .querySelector('meta[name="theme-color"]')
-      ?.setAttribute('content', theme === 'light' ? '#f2f0ea' : '#0a0a0a')
-  }, [theme])
 
   const accountLabel = displayName(profile?.display_name, user?.email)
 
@@ -65,9 +49,7 @@ export function Layout() {
             <button
               type="button"
               className="theme-toggle"
-              onClick={() =>
-                setTheme((current) => (current === 'dark' ? 'light' : 'dark'))
-              }
+              onClick={toggleTheme}
               aria-label={
                 theme === 'dark' ? 'Switch to light mode' : 'Switch to dark mode'
               }
@@ -196,6 +178,8 @@ export function Layout() {
           <span>EVERY KIND OF WORK. ONE PLACE TO FIND IT.</span>
         </div>
       </footer>
+
+      <SiteAssistant />
     </div>
   )
 }

@@ -1,5 +1,5 @@
 import { useEffect, useState, type FormEvent } from 'react'
-import { Link, useNavigate, useParams } from 'react-router-dom'
+import { Link, useLocation, useNavigate, useParams } from 'react-router-dom'
 import { createJob, getCategories, getJob, updateJob } from '../data/repository'
 import type { Category, Job } from '../data/types'
 import {
@@ -8,6 +8,7 @@ import {
   EXPERIENCE_LEVELS,
 } from '../lib/search'
 import { useAuth } from '../lib/auth-context'
+import { takeAssistantJobDraft } from '../lib/assistant'
 import { errorMessage } from '../lib/ui'
 import { RequireEmployer } from '../components/RequireEmployer'
 import { EmptyState, ErrorState, PageLoader } from '../components/States'
@@ -87,6 +88,7 @@ function numberOrNull(value: string): number | null {
 function JobFormInner() {
   const { id } = useParams<{ id: string }>()
   const navigate = useNavigate()
+  const location = useLocation()
   const { user } = useAuth()
   const editing = Boolean(id)
 
@@ -102,6 +104,7 @@ function JobFormInner() {
     let active = true
     setLoading(true)
     setLoadError('')
+    const assistantDraft = editing ? null : takeAssistantJobDraft()
 
     Promise.all([
       getCategories(),
@@ -113,6 +116,8 @@ function JobFormInner() {
         if (loadedJob) {
           setJob(loadedJob)
           setForm(jobToForm(loadedJob))
+        } else if (assistantDraft) {
+          setForm({ ...emptyForm, ...assistantDraft })
         }
       })
       .catch((loadFailure: unknown) => {
@@ -125,7 +130,7 @@ function JobFormInner() {
     return () => {
       active = false
     }
-  }, [editing, id])
+  }, [editing, id, location.key])
 
   function update<K extends keyof FormState>(key: K, value: FormState[K]) {
     setForm((current) => ({ ...current, [key]: value }))

@@ -5,6 +5,7 @@ import {
   Routes,
   useLocation,
 } from 'react-router-dom'
+import { ThemeProvider } from './lib/ThemeProvider'
 import { AuthProvider } from './lib/AuthProvider'
 import { Layout } from './components/Layout'
 import { LogoReveal } from './components/LogoReveal'
@@ -35,30 +36,32 @@ function ScrollToTop() {
 export default function App() {
   return (
     <BrowserRouter>
-      <AuthProvider>
-        <LogoReveal />
-        <ScrollToTop />
-        <Routes>
-          <Route element={<Layout />}>
-            <Route index element={<Home />} />
-            <Route path="jobs" element={<Search />} />
-            <Route path="jobs/:id" element={<JobDetail />} />
-            <Route path="workers" element={<Workers />} />
-            <Route path="workers/:id" element={<WorkerDetail />} />
-            <Route path="sign-in" element={<SignIn />} />
-            <Route path="account" element={<Account />} />
-            <Route path="employer" element={<Employer />} />
-            <Route path="employer/jobs/new" element={<JobForm />} />
-            <Route path="employer/jobs/:id/edit" element={<JobForm />} />
-            <Route
-              path="employer/jobs/:id/applicants"
-              element={<Applicants />}
-            />
-            <Route path="about" element={<About />} />
-            <Route path="*" element={<NotFound />} />
-          </Route>
-        </Routes>
-      </AuthProvider>
+      <ThemeProvider>
+        <AuthProvider>
+          <LogoReveal />
+          <ScrollToTop />
+          <Routes>
+            <Route element={<Layout />}>
+              <Route index element={<Home />} />
+              <Route path="jobs" element={<Search />} />
+              <Route path="jobs/:id" element={<JobDetail />} />
+              <Route path="workers" element={<Workers />} />
+              <Route path="workers/:id" element={<WorkerDetail />} />
+              <Route path="sign-in" element={<SignIn />} />
+              <Route path="account" element={<Account />} />
+              <Route path="employer" element={<Employer />} />
+              <Route path="employer/jobs/new" element={<JobForm />} />
+              <Route path="employer/jobs/:id/edit" element={<JobForm />} />
+              <Route
+                path="employer/jobs/:id/applicants"
+                element={<Applicants />}
+              />
+              <Route path="about" element={<About />} />
+              <Route path="*" element={<NotFound />} />
+            </Route>
+          </Routes>
+        </AuthProvider>
+      </ThemeProvider>
     </BrowserRouter>
   )
 }

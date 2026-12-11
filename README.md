@@ -112,6 +112,32 @@ Rewrite rule examples:
 Add the deployed origin to `APP_ORIGINS` (step 5 above) and to the Supabase
 Auth URL configuration, then redeploy the functions if the origin changes.
 
+## Site assistant
+
+The floating mic button runs a site assistant on every page. Tap it to turn on
+mic mode. It says “Mic mode activated”, then listens for a spoken command. It
+can open pages, search and filter jobs and people, change the theme, save jobs,
+start a job post and sign out. Tap the mic again to turn it off.
+
+The browser handles speech recognition. Use Chrome or Edge and allow mic access.
+The command parser works without an AI key. If speech recognition is not
+available, the button shows a short message.
+
+For free-form AI commands, deploy the `site-assistant` function and add an
+OpenAI-compatible endpoint as a Supabase secret:
+
+```bash
+npx supabase functions deploy site-assistant --project-ref <project-ref>
+npx supabase secrets set \
+  AI_API_KEY=<provider-key> \
+  AI_MODEL=<model-name> \
+  AI_BASE_URL=https://api.openai.com/v1 \
+  --project-ref <project-ref>
+```
+
+The key stays in the Edge Function. The browser only sends the command. If the
+key is absent or the AI call fails, the assistant uses command mode.
+
 ## What works
 
 - Dark and light themes with the same monochrome palette; the choice is saved

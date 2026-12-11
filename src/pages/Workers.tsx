@@ -1,5 +1,5 @@
 import { useEffect, useState, type FormEvent } from 'react'
-import { Link } from 'react-router-dom'
+import { Link, useLocation } from 'react-router-dom'
 import { listWorkers } from '../data/repository'
 import type { WorkerProfile } from '../data/types'
 import { useAuth } from '../lib/auth-context'
@@ -22,6 +22,7 @@ const initialFilters: WorkerFilters = {
 
 export default function Workers() {
   const { configured } = useAuth()
+  const location = useLocation()
   const [filters, setFilters] = useState<WorkerFilters>(initialFilters)
   const [workers, setWorkers] = useState<WorkerProfile[]>([])
   const [loading, setLoading] = useState(true)
@@ -37,8 +38,13 @@ export default function Workers() {
   }
 
   useEffect(() => {
-    load(initialFilters)
-  }, [])
+    const preset = (
+      location.state as { assistantFilters?: Partial<WorkerFilters> } | null
+    )?.assistantFilters
+    const next = preset ? { ...initialFilters, ...preset } : initialFilters
+    setFilters(next)
+    load(next)
+  }, [location.key])
 
   function apply(event: FormEvent<HTMLFormElement>) {
     event.preventDefault()
