@@ -43,11 +43,14 @@ function delay(ms: number): Promise<void> {
 function micErrorMessage(error: unknown): string | null {
   if (error instanceof DOMException) {
     if (error.name === 'NotAllowedError' || error.name === 'SecurityError') {
-      return 'Microphone is blocked. Allow mic access for this site, then tap the mic again.'
+      return 'Mic is blocked. Allow microphone access in your browser, then tap the mic again.'
     }
     if (error.name === 'NotFoundError') return 'No microphone was found.'
     if (error.name === 'NotReadableError') {
-      return 'The microphone is busy in another app.'
+      return 'The microphone stopped or is busy in another app. Tap the mic to try again.'
+    }
+    if (error.name === 'TimeoutError') {
+      return 'No answer from the mic prompt. Tap the mic and choose Allow.'
     }
     if (error.name === 'AbortError') return null
   }
@@ -81,6 +84,7 @@ export function SiteAssistant() {
   const loopingRef = useRef(false)
   const modelLoadedRef = useRef(false)
   const abortRef = useRef<AbortController | null>(null)
+  const streamRef = useRef<MediaStream | null>(null)
   const startRef = useRef<number | null>(null)
   const statusRef = useRef<number | null>(null)
   const executeRef = useRef<(text: string) => Promise<void>>(async () => {})
@@ -106,6 +110,11 @@ export function SiteAssistant() {
 
       abortRef.current?.abort()
       abortRef.current = null
+
+      if (streamRef.current) {
+        streamRef.current.getTracks().forEach((track) => track.stop())
+        streamRef.current = null
+      }
 
       if ('speechSynthesis' in window) window.speechSynthesis.cancel()
       if (message) showStatus(message, ms)
@@ -236,9 +245,27 @@ export function SiteAssistant() {
       let voice: VoiceModule
 
       try {
-        showStatus('Mic mode activated. Loading voice…', 0)
+        showStatus('Mic mode activated. Allow the microphone if asked.', 0)
         voice = await loadVoiceModule()
         if (!activeRef.current) return
+
+        try {
+          const stream = await voice.openMicrophone(20000)
+          if (!activeRef.current) {
+            voice.stopMicrophone(stream)
+            return
+          }
+          streamRef.current = stream
+        } catch (error) {
+          if (!activeRef.current) return
+          const message =
+            micErrorMessage(error) ??
+            'I could not open the microphone. Tap the mic and try again.'
+          stopMic(message, 8000)
+          return
+        }
+
+        showStatus('Mic is ready. Loading voice…', 0)
 
         if (!modelLoadedRef.current) {
           let lastPercent = -1
@@ -251,7 +278,6 @@ export function SiteAssistant() {
           })
           modelLoadedRef.current = true
           if (!activeRef.current) return
-          showStatus('Voice ready. Say a command.', 3000)
         }
       } catch (error) {
         console.error('Voice model failed to load', error)
@@ -265,13 +291,20 @@ export function SiteAssistant() {
       }
 
       while (activeRef.current) {
+        const mic = streamRef.current
+        if (!mic) {
+          stopMic('The microphone stopped. Tap the mic to try again.', 8000)
+          break
+        }
+
         const controller = new AbortController()
         abortRef.current = controller
         setListening(true)
+        showStatus('Listening… speak now.', 0)
 
         let blob: Blob
         try {
-          blob = await voice.recordCommand(RECORD_MS, controller.signal)
+          blob = await voice.recordCommand(mic, RECORD_MS, controller.signal)
         } catch (error) {
           setListening(false)
           if (!activeRef.current) break
@@ -345,6 +378,10 @@ export function SiteAssistant() {
       if (statusRef.current) window.clearTimeout(statusRef.current)
 
       abortRef.current?.abort()
+      if (streamRef.current) {
+        streamRef.current.getTracks().forEach((track) => track.stop())
+        streamRef.current = null
+      }
       if ('speechSynthesis' in window) window.speechSynthesis.cancel()
     }
   }, [])

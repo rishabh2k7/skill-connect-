@@ -119,12 +119,13 @@ mic mode. It says “Mic mode activated”, then listens for a spoken command. I
 can open pages, search and filter jobs and people, change the theme, save jobs,
 start a job post and sign out. Tap the mic again to turn it off.
 
-The first tap downloads a small Whisper speech model (about 100 MB). Later
-visits use the browser cache. Audio stays on the device; no speech is uploaded.
-Allow microphone access when the browser asks.
+The first tap asks for microphone access. If the mic is blocked, it shows a
+short message and stops before any download. After you allow the mic, it
+downloads a small Whisper speech model (about 100 MB). Later visits use the
+browser cache. Audio stays on the device; no speech is uploaded.
 
-The command parser needs no AI key. If the model cannot load or the mic is
-blocked, the button shows a short message.
+The command parser needs no AI key. The model runs in the browser, so it does
+not use Chrome's online speech service.
 
 ## What works
 

@@ -98,7 +98,7 @@ function requestMicrophone(ms: number): Promise<MediaStream> {
 
     const timer = window.setTimeout(() => {
       settled = true
-      reject(new DOMException('Microphone permission timed out.', 'NotAllowedError'))
+      reject(new DOMException('Microphone permission timed out.', 'TimeoutError'))
     }, ms)
 
     navigator.mediaDevices.getUserMedia({ audio: true }).then(
@@ -122,14 +122,12 @@ function requestMicrophone(ms: number): Promise<MediaStream> {
   })
 }
 
-export async function recordCommand(
-  durationMs: number,
-  signal: AbortSignal,
-): Promise<Blob> {
-  if (signal.aborted) {
-    throw new DOMException('Recording was cancelled.', 'AbortError')
-  }
+export function stopMicrophone(stream: MediaStream | null): void {
+  stream?.getTracks().forEach((track) => track.stop())
+}
 
+/** Asks for the microphone first, so a blocked mic fails before the model download. */
+export async function openMicrophone(timeoutMs = 20000): Promise<MediaStream> {
   if (!navigator.mediaDevices?.getUserMedia) {
     throw new Error('Microphone access is not supported in this browser.')
   }
@@ -149,14 +147,30 @@ export async function recordCommand(
     }
   }
 
-  const stream = await requestMicrophone(12000)
+  const stream = await requestMicrophone(timeoutMs)
+  const track = stream.getAudioTracks()[0]
+  if (!track) {
+    stopMicrophone(stream)
+    throw new DOMException('No microphone was found.', 'NotFoundError')
+  }
+  return stream
+}
+
+export async function recordCommand(
+  stream: MediaStream,
+  durationMs: number,
+  signal: AbortSignal,
+): Promise<Blob> {
   if (signal.aborted) {
-    stream.getTracks().forEach((track) => track.stop())
     throw new DOMException('Recording was cancelled.', 'AbortError')
   }
 
+  const track = stream.getAudioTracks()[0]
+  if (!track || track.readyState === 'ended') {
+    throw new DOMException('The microphone stopped.', 'NotReadableError')
+  }
+
   if (typeof MediaRecorder === 'undefined') {
-    stream.getTracks().forEach((track) => track.stop())
     throw new Error('Audio recording is not supported in this browser.')
   }
 
@@ -166,53 +180,49 @@ export async function recordCommand(
   const recorder = new MediaRecorder(stream, mimeType ? { mimeType } : undefined)
   const chunks: Blob[] = []
 
-  try {
-    return await new Promise<Blob>((resolve, reject) => {
-      recorder.ondataavailable = (event) => {
-        if (event.data.size > 0) chunks.push(event.data)
-      }
+  return await new Promise<Blob>((resolve, reject) => {
+    const stop = () => {
+      if (recorder.state === 'recording') recorder.stop()
+    }
 
-      recorder.onerror = () => {
-        reject(new Error('The recording failed.'))
-      }
+    const timer = window.setTimeout(stop, durationMs)
+    const onAbort = () => stop()
+    signal.addEventListener('abort', onAbort, { once: true })
 
-      recorder.onstop = () => {
-        if (!chunks.length) {
-          reject(new Error('No audio was captured.'))
-          return
-        }
-        resolve(new Blob(chunks, { type: recorder.mimeType || 'audio/webm' }))
-      }
+    const cleanup = () => {
+      window.clearTimeout(timer)
+      signal.removeEventListener('abort', onAbort)
+    }
 
-      const stop = () => {
-        if (recorder.state === 'recording') recorder.stop()
-      }
+    recorder.ondataavailable = (event) => {
+      if (event.data.size > 0) chunks.push(event.data)
+    }
 
-      const timer = window.setTimeout(stop, durationMs)
-      const onAbort = () => stop()
-      signal.addEventListener('abort', onAbort, { once: true })
+    recorder.onerror = () => {
+      cleanup()
+      reject(new Error('The recording failed.'))
+    }
 
-      const cleanup = () => {
-        window.clearTimeout(timer)
-        signal.removeEventListener('abort', onAbort)
-      }
-
-      recorder.addEventListener('stop', cleanup, { once: true })
-
-      if (signal.aborted) {
-        cleanup()
-        reject(new DOMException('Recording was cancelled.', 'AbortError'))
+    recorder.onstop = () => {
+      cleanup()
+      if (!chunks.length) {
+        reject(new Error('No audio was captured.'))
         return
       }
+      resolve(new Blob(chunks, { type: recorder.mimeType || 'audio/webm' }))
+    }
 
-      try {
-        recorder.start()
-      } catch (error) {
-        cleanup()
-        reject(error)
-      }
-    })
-  } finally {
-    stream.getTracks().forEach((track) => track.stop())
-  }
+    if (signal.aborted) {
+      cleanup()
+      reject(new DOMException('Recording was cancelled.', 'AbortError'))
+      return
+    }
+
+    try {
+      recorder.start()
+    } catch (error) {
+      cleanup()
+      reject(error)
+    }
+  })
 }
