@@ -162,7 +162,7 @@ const CATEGORY_HINTS: Array<{ slug: string; label: string; terms: string[] }> = 
   {
     slug: 'electrical',
     label: 'electrical',
-    terms: ['electrical', 'electrician', 'wiring', 'electric'],
+    terms: ['electrical', 'electrician', 'electricity', 'wiring', 'electric'],
   },
   {
     slug: 'plumbing',
@@ -248,7 +248,11 @@ function oneOf<T extends string>(value: unknown, options: readonly T[]): T | und
 }
 
 function normalizeKeyword(value: string): string {
-  return value.replace(/\s+/g, ' ').replace(/^["'“”]+|["'“”]+$/g, '').trim()
+  return value
+    .replace(/[.,!?;:]+/g, ' ')
+    .replace(/\s+/g, ' ')
+    .replace(/^["'“”]+|["'“”]+$/g, '')
+    .trim()
 }
 
 function findCategory(text: string) {
