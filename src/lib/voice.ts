@@ -89,7 +89,21 @@ export async function transcribeAudio(
   const transcriber = await loadVoiceModel(onProgress)
   const result = await transcriber(audio)
   const text = Array.isArray(result) ? result[0]?.text : result.text
-  return (text ?? '').trim()
+  return tidyTranscript((text ?? '').trim())
+}
+
+/** Collapses a sentence that the small model repeated on noise or silence. */
+function tidyTranscript(text: string): string {
+  const trimmed = text.replace(/\s+/g, ' ').trim()
+  const sentences = trimmed.split(/(?<=[.!?])\s+/).filter(Boolean)
+  if (sentences.length < 3) return trimmed
+  const normalize = (value: string) =>
+    value.toLowerCase().replace(/[^a-z0-9]+/g, ' ').trim()
+  const first = normalize(sentences[0])
+  if (first && sentences.every((sentence) => normalize(sentence) === first)) {
+    return sentences[0]
+  }
+  return trimmed
 }
 
 function requestMicrophone(ms: number): Promise<MediaStream> {
