@@ -22,7 +22,13 @@ type VoiceModule = typeof import('../lib/voice')
 let voiceModulePromise: Promise<VoiceModule> | null = null
 
 function loadVoiceModule(): Promise<VoiceModule> {
-  if (!voiceModulePromise) voiceModulePromise = import('../lib/voice')
+  if (!voiceModulePromise) {
+    voiceModulePromise = import('../lib/voice').catch((error) => {
+      // Do not cache a failed load; the next tap can try again.
+      voiceModulePromise = null
+      throw error
+    })
+  }
   return voiceModulePromise
 }
 
