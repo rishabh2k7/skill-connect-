@@ -94,6 +94,7 @@ async function askModel(
         'Content-Type': 'application/json',
         Authorization: `Bearer ${apiKey}`,
       },
+      signal: AbortSignal.timeout(12000),
       body: JSON.stringify({
         model,
         temperature: 0.2,

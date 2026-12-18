@@ -415,9 +415,11 @@ inspector_port = 8083
 # The Deno major version to use.
 deno_version = 2
 
+# Public helper: it reads no private data and writes nothing to the database.
+# It must also work with the browser publishable key, which is not a JWT.
 [functions.site-assistant]
 enabled = true
-verify_jwt = true
+verify_jwt = false
 
 # [edge_runtime.secrets]
 # secret_key = "env(SECRET_VALUE)"

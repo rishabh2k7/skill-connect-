@@ -61,6 +61,18 @@ The schema, RLS policies, seed data and Edge Functions live in
    npx supabase functions deploy apply-to-job manage-job resume-upload-url resume-download-url
    ```
 
+   Deploy the site assistant with its model key and public JWT setting:
+
+   ```bash
+   npx supabase secrets set AI_API_KEY=<key> AI_MODEL=<model> AI_BASE_URL=<base-url>
+   npx supabase functions deploy site-assistant --no-verify-jwt
+   # or set verify_jwt = false under [functions.site-assistant] in config.toml
+   ```
+
+   `AI_BASE_URL` must be an OpenAI-compatible API root (for example
+   `https://api.openai.com/v1` or
+   `https://generativelanguage.googleapis.com/v1beta/openai`).
+
 5. Set the allowed frontend origin for CORS:
 
    ```bash

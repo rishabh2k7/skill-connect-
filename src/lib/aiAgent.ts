@@ -41,8 +41,6 @@ Rules:
 - If the command is unclear or is a general question, return a short reply and an empty actions list.
 - Never return code, HTML or external URLs.`
 
-let edgeAvailable = isSupabaseConfigured
-
 function extractJson(text: string): unknown {
   const start = text.indexOf('{')
   const end = text.lastIndexOf('}')
@@ -68,10 +66,7 @@ async function askEdge(
   timeoutMs: number,
 ): Promise<AgentResult> {
   const sb = getSupabase()
-  if (!sb) {
-    edgeAvailable = false
-    return { plan: null, status: 'offline' }
-  }
+  if (!sb) return { plan: null, status: 'offline' }
 
   try {
     const timeout = new Promise<null>((resolve) =>
@@ -84,20 +79,17 @@ async function askEdge(
       timeout,
     ])
     if (!result || result.error || !result.data) {
-      edgeAvailable = false
       return { plan: null, status: 'offline' }
     }
 
     const data = result.data as { ai?: boolean; reply?: unknown; actions?: unknown }
     if (!data.ai) {
-      // The function is live but has no model key. Use the public agent.
-      edgeAvailable = false
+      // The function is live but has no model key or the model failed. Use the public agent.
       return { plan: null, status: 'offline' }
     }
     const plan = parseAssistantPlan({ reply: data.reply, actions: data.actions })
     return plan ? { plan, status: 'ok' } : { plan: null, status: 'offline' }
   } catch {
-    edgeAvailable = false
     return { plan: null, status: 'offline' }
   }
 }
@@ -183,7 +175,7 @@ export async function askSiteAgent(
   context: AgentContext,
   timeoutMs = 14000,
 ): Promise<AgentResult> {
-  if (edgeAvailable) {
+  if (isSupabaseConfigured) {
     const edgeResult = await askEdge(message, context, timeoutMs)
     if (edgeResult.status === 'ok' && edgeResult.plan) return edgeResult
   }
