@@ -46,6 +46,8 @@ export type AssistantAction =
   | { type: 'unsave_job'; query: string }
   | { type: 'sign_out' }
   | { type: 'prefill_job'; draft: AssistantJobDraft }
+  | { type: 'back' }
+  | { type: 'scroll'; to: 'top' | 'bottom' | 'up' | 'down' }
 
 export interface AssistantPlan {
   reply: string
@@ -185,6 +187,24 @@ const CATEGORY_HINTS: Array<{ slug: string; label: string; terms: string[] }> = 
 ]
 
 const CATEGORY_SLUGS = new Set(CATEGORY_HINTS.map((category) => category.slug))
+const PEOPLE_HINTS: Record<string, string> = {
+  engineering: 'developer',
+  design: 'designer',
+  construction: 'carpenter',
+  healthcare: 'nurse',
+  hospitality: 'kitchen',
+  retail: 'store',
+  logistics: 'warehouse',
+  education: 'teacher',
+  finance: 'bookkeeper',
+  marketing: 'marketing',
+  cleaning: 'cleaner',
+  electrical: 'electrician',
+  plumbing: 'plumber',
+  automotive: 'mechanic',
+  media: 'video',
+  administration: 'office',
+}
 const EMPLOYMENT_VALUES = [
   'full-time',
   'part-time',
@@ -318,9 +338,56 @@ export function planLocalCommand(input: string): AssistantPlan {
 
   if (/^(help|commands?|\?|what can you do)\b/.test(text) || /how (do|can) i\b/.test(text)) {
     return plan(
-      'Try “find remote design jobs”, “show people in Kochi”, “light mode”, “save the electrician job”, “post a job for a cook in Pune”, “open my account”, or “sign out”.',
+      'Try “find electrician jobs”, “show people in Kochi”, “go to jobs”, “light mode”, “scroll down”, or “open my account”.',
       [],
     )
+  }
+
+  const simpleNav = text.match(
+    /^(?:please\s+)?(?:take me to|navigate to|go to|go|open|show(?: me)?|view)\s+(?:the\s+)?(jobs?|job board|people|workers|talent|employers?|employer dashboard|dashboard|account|my account|sign[- ]?in|log[- ]?in|about|home|home page|post a job|new job)(?:\s+(?:page|section|board|screen))?$/,
+  )
+  if (simpleNav) {
+    const dest = simpleNav[1]
+    if (/^(jobs?|job board)$/.test(dest)) {
+      return plan('Opening the job board.', [{ type: 'navigate', to: '/jobs' }])
+    }
+    if (/^(people|workers|talent)$/.test(dest)) {
+      return plan('Opening the people directory.', [{ type: 'navigate', to: '/workers' }])
+    }
+    if (/^(employers?|employer dashboard|dashboard)$/.test(dest)) {
+      return plan('Opening the employer dashboard.', [{ type: 'navigate', to: '/employer' }])
+    }
+    if (/^(account|my account)$/.test(dest)) {
+      return plan('Opening your account.', [{ type: 'navigate', to: '/account' }])
+    }
+    if (/^(sign[- ]?in|log[- ]?in)$/.test(dest)) {
+      return plan('Opening the sign-in page.', [{ type: 'navigate', to: '/sign-in' }])
+    }
+    if (/^about$/.test(dest)) {
+      return plan('Opening the about page.', [{ type: 'navigate', to: '/about' }])
+    }
+    if (/^(home|home page)$/.test(dest)) {
+      return plan('Going home.', [{ type: 'navigate', to: '/' }])
+    }
+    if (/^(post a job|new job)$/.test(dest)) {
+      return plan('Opening the job form.', [{ type: 'navigate', to: '/employer/jobs/new' }])
+    }
+  }
+
+  if (/^back$/.test(text) || /\bgo back\b/.test(text) || /^previous page$/.test(text)) {
+    return plan('Going back.', [{ type: 'back' }])
+  }
+
+  const scrollMatch = text.match(/\bscroll\s+(?:to\s+)?(top|bottom|up|down)\b/)
+  if (scrollMatch) {
+    const to = scrollMatch[1] as 'top' | 'bottom' | 'up' | 'down'
+    const replies: Record<typeof to, string> = {
+      top: 'Scrolling to the top.',
+      bottom: 'Scrolling to the bottom.',
+      up: 'Scrolling up.',
+      down: 'Scrolling down.',
+    }
+    return plan(replies[to], [{ type: 'scroll', to }])
   }
 
   if (/\b(sign out|log out|logout)\b/.test(text)) {
@@ -328,15 +395,15 @@ export function planLocalCommand(input: string): AssistantPlan {
   }
 
   if (
-    (text === 'light' || /\blight\b/.test(text)) &&
-    /\b(mode|theme|switch|make|turn|use|background|look|set)\b/.test(text)
+    (text === 'light' || /\b(light|brighter|bright)\b/.test(text)) &&
+    /\b(mode|theme|switch|make|turn|use|background|look|set|change)\b/.test(text)
   ) {
     return plan('Light mode on.', [{ type: 'set_theme', theme: 'light' }])
   }
 
   if (
-    (text === 'dark' || /\bdark\b/.test(text)) &&
-    /\b(mode|theme|switch|make|turn|use|background|look|set)\b/.test(text)
+    (text === 'dark' || /\b(dark|darker)\b/.test(text)) &&
+    /\b(mode|theme|switch|make|turn|use|background|look|set|change)\b/.test(text)
   ) {
     return plan('Dark mode on.', [{ type: 'set_theme', theme: 'dark' }])
   }
@@ -447,7 +514,7 @@ export function planLocalCommand(input: string): AssistantPlan {
   const wantsPeople =
     /\b(people|person|profiles?|workers?|talent|candidates?|someone|freelancers?)\b/.test(text)
   const wantsPeopleAction =
-    /\b(find|show|search|open|list|browse|need|looking|who|any|all)\b/.test(text)
+    /\b(find|show|search|open|list|browse|need|looking|who|any|all|view|see|display|go|goto)\b/.test(text)
 
   if (wantsPeople && wantsPeopleAction) {
     const parsed = parseNaturalLanguage(text)
@@ -456,7 +523,7 @@ export function planLocalCommand(input: string): AssistantPlan {
     let keyword = normalizeKeyword(
       parsed.residual
         .replace(
-          /\b(people|person|profiles?|workers?|talent|candidates?|someone|freelancers?|find|show|search|open|list|browse|need|looking|for|with|who|can|do|does|any|all|me|please|the|a|an|directory|page|section)\b/g,
+          /\b(take me to|go to|people|person|profiles?|workers?|talent|candidates?|someone|freelancers?|find|show|search|open|list|browse|need|looking|for|with|who|can|do|does|any|all|me|please|the|a|an|directory|page|section|view|see|display|go|goto|to)\b/g,
           ' ',
         )
         .replace(/\s+/g, ' '),
@@ -468,6 +535,7 @@ export function planLocalCommand(input: string): AssistantPlan {
         keyword = keyword.replace(new RegExp(`\\b${escapeRegExp(term)}\\b`, 'gi'), ' ')
       }
       keyword = normalizeKeyword(keyword)
+      if (!keyword) keyword = PEOPLE_HINTS[category.slug] ?? category.label
     }
 
     const availability = /\b(available now|immediate|immediately|right away)\b/.test(text)
@@ -688,6 +756,12 @@ function readAction(value: unknown): AssistantAction | undefined {
       return { type: 'unsave_job', query: readText(value.query, 80) ?? '' }
     case 'sign_out':
       return { type: 'sign_out' }
+    case 'back':
+      return { type: 'back' }
+    case 'scroll': {
+      const to = oneOf(value.to, ['top', 'bottom', 'up', 'down'] as const)
+      return to ? { type: 'scroll', to } : undefined
+    }
     case 'prefill_job': {
       const draft = readDraft(value.draft)
       return draft ? { type: 'prefill_job', draft } : undefined

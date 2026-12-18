@@ -19,6 +19,8 @@ Allowed actions:
 7. {"type":"save_job","query":string} or {"type":"unsave_job","query":string}
 8. {"type":"sign_out"}
 9. {"type":"prefill_job","draft":{"title":string,"description":string,"category":slug,"location":string,"workArrangement":"remote"|"hybrid"|"on-site","employmentType":"full-time"|"part-time"|"contract"|"freelance"|"temporary"|"internship"|"gig","experienceLevel":"none"|"entry"|"mid"|"senior","payMin":string,"payCurrency":"INR"|"USD"|"EUR","payPeriod":"hour"|"day"|"week"|"month"|"year"|"project"}}
+10. {"type":"back"}
+11. {"type":"scroll","to":"top"|"bottom"|"up"|"down"}
 
 Category slugs: engineering, design, construction, healthcare, hospitality, retail, logistics, education, finance, marketing, cleaning, electrical, plumbing, automotive, media, administration.
 

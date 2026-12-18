@@ -149,15 +149,11 @@ export function Layout() {
       </main>
 
       <footer className="site-footer">
-        <div className="site-footer__top">
-          <div className="site-footer__statement">
-            <span className="label">SC / 001</span>
-            <p className="display display--small">
-              Good work
-              <br />
-              connects.
-            </p>
-          </div>
+        <div className="site-footer__top site-footer__top--min">
+          <Link className="brandmark" to="/" aria-label="Skill Connect home">
+            <span className="brandmark__mark">{brand.mark}</span>
+            <span className="brandmark__name">{brand.name}</span>
+          </Link>
           <div className="site-footer__links">
             {footer.map((item) => (
               <Link key={item.to} to={item.to}>
@@ -165,17 +161,10 @@ export function Layout() {
               </Link>
             ))}
           </div>
-          <div className="site-footer__meta">
-            <span className="label">GET IN TOUCH</span>
-            <a href="mailto:hello@skillconnect.local">hello@skillconnect.local</a>
-            <span className="site-footer__note">
-              A marketplace for the everyday jobs that keep life moving.
-            </span>
-          </div>
         </div>
         <div className="site-footer__bottom">
           <span>{brand.name} / 2026</span>
-          <span>EVERY KIND OF WORK. ONE PLACE TO FIND IT.</span>
+          <a href="mailto:hello@skillconnect.local">hello@skillconnect.local</a>
         </div>
       </footer>
 

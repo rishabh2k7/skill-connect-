@@ -2727,6 +2727,32 @@ select option {
   line-height: 1.6;
 }
 
+.site-footer__top--min {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 18px 28px;
+}
+
+.site-footer__top--min .site-footer__links {
+  flex-direction: row;
+  flex-wrap: wrap;
+  gap: 10px 22px;
+}
+
+.site-footer__bottom a {
+  color: var(--sk-muted-strong);
+  font-family: inherit;
+  font-size: inherit;
+  letter-spacing: inherit;
+  transition: color 0.2s ease;
+}
+
+.site-footer__bottom a:hover {
+  color: var(--sk-fg);
+}
+
 .site-footer__bottom {
   display: flex;
   align-items: center;

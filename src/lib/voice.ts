@@ -156,6 +156,10 @@ export async function openMicrophone(timeoutMs = 20000): Promise<MediaStream> {
   return stream
 }
 
+/**
+ * Records one spoken command. It stops early when the speaker goes quiet, and
+ * always stops at durationMs.
+ */
 export async function recordCommand(
   stream: MediaStream,
   durationMs: number,
@@ -180,18 +184,75 @@ export async function recordCommand(
   const recorder = new MediaRecorder(stream, mimeType ? { mimeType } : undefined)
   const chunks: Blob[] = []
 
+  let audioContext: AudioContext | null = null
+  let analyser: AnalyserNode | null = null
+  let samples: Float32Array<ArrayBuffer> | null = null
+
+  try {
+    audioContext = new AudioContext()
+    if (audioContext.state === 'suspended') {
+      await audioContext.resume().catch(() => undefined)
+    }
+    const source = audioContext.createMediaStreamSource(stream)
+    analyser = audioContext.createAnalyser()
+    analyser.fftSize = 1024
+    source.connect(analyser)
+    samples = new Float32Array(analyser.fftSize)
+  } catch {
+    analyser = null
+    samples = null
+    if (audioContext) {
+      void audioContext.close().catch(() => undefined)
+      audioContext = null
+    }
+  }
+
   return await new Promise<Blob>((resolve, reject) => {
+    let finished = false
+    let monitor = 0
+    const minMs = Math.min(1400, durationMs)
+    const silenceMs = 900
+    let speechStarted = false
+    let lastVoiceAt = 0
+    const startedAt = performance.now()
+
     const stop = () => {
-      if (recorder.state === 'recording') recorder.stop()
+      if (!finished && recorder.state === 'recording') recorder.stop()
     }
 
-    const timer = window.setTimeout(stop, durationMs)
     const onAbort = () => stop()
     signal.addEventListener('abort', onAbort, { once: true })
 
+    const maxTimer = window.setTimeout(stop, durationMs)
+
     const cleanup = () => {
-      window.clearTimeout(timer)
+      window.clearTimeout(maxTimer)
+      window.clearInterval(monitor)
       signal.removeEventListener('abort', onAbort)
+      if (audioContext) {
+        void audioContext.close().catch(() => undefined)
+        audioContext = null
+      }
+    }
+
+    if (analyser && samples) {
+      monitor = window.setInterval(() => {
+        if (finished || recorder.state !== 'recording' || !analyser || !samples) return
+        analyser.getFloatTimeDomainData(samples)
+        let sum = 0
+        for (let index = 0; index < samples.length; index++) {
+          sum += samples[index] * samples[index]
+        }
+        const rms = Math.sqrt(sum / samples.length)
+        const now = performance.now()
+        if (rms > 0.014) {
+          speechStarted = true
+          lastVoiceAt = now
+        }
+        if (speechStarted && now - startedAt > minMs && now - lastVoiceAt > silenceMs) {
+          stop()
+        }
+      }, 70)
     }
 
     recorder.ondataavailable = (event) => {
@@ -199,11 +260,15 @@ export async function recordCommand(
     }
 
     recorder.onerror = () => {
+      if (finished) return
+      finished = true
       cleanup()
       reject(new Error('The recording failed.'))
     }
 
     recorder.onstop = () => {
+      if (finished) return
+      finished = true
       cleanup()
       if (!chunks.length) {
         reject(new Error('No audio was captured.'))
@@ -213,14 +278,16 @@ export async function recordCommand(
     }
 
     if (signal.aborted) {
+      finished = true
       cleanup()
       reject(new DOMException('Recording was cancelled.', 'AbortError'))
       return
     }
 
     try {
-      recorder.start()
+      recorder.start(120)
     } catch (error) {
+      finished = true
       cleanup()
       reject(error)
     }

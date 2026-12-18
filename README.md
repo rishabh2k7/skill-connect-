@@ -120,12 +120,21 @@ can open pages, search and filter jobs and people, change the theme, save jobs,
 start a job post and sign out. Tap the mic again to turn it off.
 
 The first tap asks for microphone access. If the mic is blocked, it shows a
-short message and stops before any download. After you allow the mic, it
-downloads a small Whisper speech model (about 100 MB). Later visits use the
-browser cache. Audio stays on the device; no speech is uploaded.
+short message and stops before any Whisper download.
 
-The command parser needs no AI key. The model runs in the browser, so it does
-not use Chrome's online speech service.
+Microphone input has two engines. On Chrome, Edge and Safari the browser
+recognizer starts first and shows words while you speak. If that service is
+not reachable, the assistant switches to an offline Whisper model (about
+100 MB, first time only, then cached in the browser). Audio stays on the
+device.
+
+Common commands run through a fast local parser (open pages, search jobs and
+people, theme, save jobs, scroll, go back, start a job post, sign out). Other
+requests go to the site AI agent. The agent tries the `site-assistant` Edge
+Function when it is deployed with `AI_API_KEY`, `AI_MODEL` and optional
+`AI_BASE_URL`; without those it uses a public keyless model. Every AI action
+is checked before it runs, and the local parser still works if the AI is
+offline.
 
 ## What works
 

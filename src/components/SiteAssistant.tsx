@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useRef, useState } from 'react'
-import { useNavigate } from 'react-router-dom'
+import { useLocation, useNavigate } from 'react-router-dom'
 import { listWorkers, saveJob, searchJobs, unsaveJob } from '../data/repository'
 import type { SearchFilters } from '../lib/search'
 import { writeFilters } from '../lib/search'
@@ -10,8 +10,21 @@ import {
   saveAssistantJobDraft,
   type AssistantAction,
 } from '../lib/assistant'
+import { askSiteAgent } from '../lib/aiAgent'
 import { speak } from '../lib/speech'
 import { errorMessage } from '../lib/ui'
+import {
+  createSpeechRecognition,
+  type BrowserRecognition,
+} from '../lib/browserSpeech'
+type VoiceModule = typeof import('../lib/voice')
+
+let voiceModulePromise: Promise<VoiceModule> | null = null
+
+function loadVoiceModule(): Promise<VoiceModule> {
+  if (!voiceModulePromise) voiceModulePromise = import('../lib/voice')
+  return voiceModulePromise
+}
 
 const BASE_FILTERS: SearchFilters = {
   q: '',
@@ -24,17 +37,12 @@ const BASE_FILTERS: SearchFilters = {
   page: 1,
 }
 
-const RECORD_MS = 5000
-const LOOP_PAUSE_MS = 600
+const RECORD_MAX_MS = 7000
+const LISTEN_TIMEOUT_MS = 10000
+const LOOP_PAUSE_MS = 350
+const REPLY_PAUSE_MS = 1700
 
-type VoiceModule = typeof import('../lib/voice')
-
-let voiceModulePromise: Promise<VoiceModule> | null = null
-
-function loadVoiceModule(): Promise<VoiceModule> {
-  if (!voiceModulePromise) voiceModulePromise = import('../lib/voice')
-  return voiceModulePromise
-}
+type BrowserOutcome = { text: string } | { error: string }
 
 function delay(ms: number): Promise<void> {
   return new Promise((resolve) => window.setTimeout(resolve, ms))
@@ -61,6 +69,102 @@ function filtersWith(overrides: Partial<SearchFilters>): SearchFilters {
   return { ...BASE_FILTERS, ...overrides }
 }
 
+/** Runs one browser speech recognition attempt and resolves with the text or an error code. */
+function recognizeOnce(
+  onInterim: (text: string) => void,
+  timeoutMs: number,
+  signal: AbortSignal,
+): Promise<BrowserOutcome> {
+  return new Promise((resolve) => {
+    const recognition: BrowserRecognition | null = createSpeechRecognition()
+    if (!recognition) {
+      resolve({ error: 'unavailable' })
+      return
+    }
+
+    let settled = false
+    let timer = 0
+
+    const finish = (outcome: BrowserOutcome) => {
+      if (settled) return
+      settled = true
+      window.clearTimeout(timer)
+      signal.removeEventListener('abort', onAbort)
+      resolve(outcome)
+    }
+
+    const onAbort = () => {
+      try {
+        recognition.abort()
+      } catch {
+        // The recognizer can already be closed.
+      }
+      finish({ error: 'aborted' })
+    }
+
+    recognition.continuous = false
+    recognition.interimResults = true
+    recognition.lang = 'en-IN'
+    recognition.maxAlternatives = 1
+
+    recognition.onresult = (event) => {
+      let finalText = ''
+      let interimText = ''
+      for (let index = event.resultIndex; index < event.results.length; index++) {
+        const result = event.results[index]
+        const text = result?.[0]?.transcript ?? ''
+        if (result?.isFinal) finalText += text
+        else interimText += text
+      }
+      if (interimText.trim()) onInterim(interimText.trim())
+      if (finalText.trim()) {
+        const text = finalText.trim()
+        try {
+          recognition.stop()
+        } catch {
+          // The recognizer can already be closed.
+        }
+        finish({ text })
+      }
+    }
+
+    recognition.onerror = (event) => {
+      finish({ error: event.error || 'unknown' })
+    }
+
+    recognition.onend = () => {
+      finish({ error: 'no-speech' })
+    }
+
+    signal.addEventListener('abort', onAbort, { once: true })
+    if (signal.aborted) {
+      finish({ error: 'aborted' })
+      return
+    }
+
+    timer = window.setTimeout(() => {
+      try {
+        recognition.abort()
+      } catch {
+        // The recognizer can already be closed.
+      }
+      finish({ error: 'timeout' })
+    }, timeoutMs)
+
+    try {
+      recognition.start()
+    } catch (error) {
+      const name = error instanceof DOMException ? error.name : ''
+      finish({
+        error:
+          name === 'NotAllowedError' || name === 'SecurityError'
+            ? 'not-allowed'
+            : 'start-failed',
+      })
+    }
+  })
+}
+
 function MicIcon() {
   return (
     <svg viewBox="0 0 24 24" aria-hidden="true" focusable="false">
@@ -72,7 +176,8 @@ function MicIcon() {
 
 export function SiteAssistant() {
   const navigate = useNavigate()
-  const { configured, user, signOut } = useAuth()
+  const location = useLocation()
+  const { configured, user, profile, signOut } = useAuth()
   const { setTheme } = useTheme()
 
   const [active, setActive] = useState(false)
@@ -84,10 +189,23 @@ export function SiteAssistant() {
   const loopingRef = useRef(false)
   const modelLoadedRef = useRef(false)
   const abortRef = useRef<AbortController | null>(null)
+  const speechAbortRef = useRef<AbortController | null>(null)
   const streamRef = useRef<MediaStream | null>(null)
   const startRef = useRef<number | null>(null)
   const statusRef = useRef<number | null>(null)
   const executeRef = useRef<(text: string) => Promise<void>>(async () => {})
+
+  const pathnameRef = useRef(location.pathname)
+  pathnameRef.current = location.pathname
+  const signedInRef = useRef(Boolean(user))
+  signedInRef.current = Boolean(user)
+  const roleRef = useRef('guest')
+  roleRef.current =
+    profile?.role === 'employer'
+      ? 'employer'
+      : profile?.role === 'worker'
+        ? 'worker'
+        : 'guest'
 
   const showStatus = useCallback((text: string, ms = 4000) => {
     if (statusRef.current) window.clearTimeout(statusRef.current)
@@ -107,6 +225,9 @@ export function SiteAssistant() {
         window.clearTimeout(startRef.current)
         startRef.current = null
       }
+
+      speechAbortRef.current?.abort()
+      speechAbortRef.current = null
 
       abortRef.current?.abort()
       abortRef.current = null
@@ -147,6 +268,22 @@ export function SiteAssistant() {
       case 'navigate':
         navigate(action.to)
         return null
+      case 'back':
+        navigate(-1)
+        return null
+      case 'scroll': {
+        const step = window.innerHeight * 0.75
+        const top =
+          action.to === 'top'
+            ? 0
+            : action.to === 'bottom'
+              ? document.documentElement.scrollHeight
+              : action.to === 'up'
+                ? Math.max(0, window.scrollY - step)
+                : window.scrollY + step
+        window.scrollTo({ top, behavior: 'smooth' })
+        return null
+      }
       case 'search_jobs':
         navigate(
           writeFilters(
@@ -222,10 +359,22 @@ export function SiteAssistant() {
     busyRef.current = true
 
     try {
-      const plan = planLocalCommand(transcript)
+      showStatus(`Heard “${transcript}”.`, 0)
+      let plan = planLocalCommand(transcript)
+
+      if (!plan.matched) {
+        showStatus(`Heard “${transcript}”. Asking the agent…`, 0)
+        const aiPlan = await askSiteAgent(transcript, {
+          pathname: pathnameRef.current,
+          signedIn: signedInRef.current,
+          role: roleRef.current,
+        })
+        if (aiPlan) plan = aiPlan
+      }
+
       const notes = await runActions(plan.actions)
       const reply = [plan.reply, ...notes].filter(Boolean).join(' ').trim()
-      if (reply) showStatus(reply, 5000)
+      if (reply) showStatus(reply, 5500)
     } catch (error) {
       showStatus(`I could not do that. ${errorMessage(error)}`, 6000)
     } finally {
@@ -237,120 +386,198 @@ export function SiteAssistant() {
     executeRef.current = executeCommand
   })
 
-  const runMicLoop = useCallback(async () => {
-    if (loopingRef.current) return
-    loopingRef.current = true
+  const runBrowserLoop = useCallback(
+    async (controller: AbortController): Promise<'fallback' | 'stopped'> => {
+      let failures = 0
 
-    try {
-      let voice: VoiceModule
-
-      try {
-        showStatus('Mic mode activated. Allow the microphone if asked.', 0)
-        voice = await loadVoiceModule()
-        if (!activeRef.current) return
-
-        try {
-          const stream = await voice.openMicrophone(20000)
-          if (!activeRef.current) {
-            voice.stopMicrophone(stream)
-            return
-          }
-          streamRef.current = stream
-        } catch (error) {
-          if (!activeRef.current) return
-          const message =
-            micErrorMessage(error) ??
-            'I could not open the microphone. Tap the mic and try again.'
-          stopMic(message, 8000)
-          return
-        }
-
-        showStatus('Mic is ready. Loading voice…', 0)
-
-        if (!modelLoadedRef.current) {
-          let lastPercent = -1
-          await voice.loadVoiceModel((progress) => {
-            if (!activeRef.current) return
-            const percent = progress.percent
-            if (typeof percent !== 'number' || percent === lastPercent) return
-            lastPercent = percent
-            showStatus(`Loading voice model… ${percent}% (first time only)`, 0)
-          })
-          modelLoadedRef.current = true
-          if (!activeRef.current) return
-        }
-      } catch (error) {
-        console.error('Voice model failed to load', error)
-        if (activeRef.current) {
-          stopMic(
-            'The voice model could not load. Check your connection and tap the mic again.',
-            8000,
-          )
-        }
-        return
-      }
-
-      while (activeRef.current) {
-        const mic = streamRef.current
-        if (!mic) {
-          stopMic('The microphone stopped. Tap the mic to try again.', 8000)
-          break
-        }
-
-        const controller = new AbortController()
-        abortRef.current = controller
+      while (activeRef.current && !controller.signal.aborted) {
         setListening(true)
         showStatus('Listening… speak now.', 0)
 
-        let blob: Blob
-        try {
-          blob = await voice.recordCommand(mic, RECORD_MS, controller.signal)
-        } catch (error) {
-          setListening(false)
-          if (!activeRef.current) break
+        const outcome = await recognizeOnce(
+          (interim) => {
+            if (activeRef.current && interim) {
+              showStatus(`Listening… “${interim}”`, 0)
+            }
+          },
+          LISTEN_TIMEOUT_MS,
+          controller.signal,
+        )
 
-          const message = micErrorMessage(error)
-          if (message) {
-            stopMic(message, 8000)
-            break
-          }
-
-          if (error instanceof DOMException && error.name === 'AbortError') break
-
-          showStatus('I could not use the microphone. Try again.', 4000)
-          await delay(800)
-          continue
-        } finally {
-          if (abortRef.current === controller) abortRef.current = null
-        }
-
-        if (!activeRef.current) break
+        if (!activeRef.current || controller.signal.aborted) return 'stopped'
         setListening(false)
-        showStatus('Thinking…', 0)
 
-        try {
-          const transcript = await voice.transcribeAudio(blob)
-          if (!activeRef.current) break
-
-          if (!transcript) {
-            showStatus('I did not hear that. Try again.', 3000)
-          } else {
-            await executeRef.current(transcript)
-          }
-        } catch (error) {
-          if (!activeRef.current) break
-          console.error('Voice transcription failed', error)
-          showStatus('I could not understand that. Try again.', 4000)
+        if ('text' in outcome) {
+          failures = 0
+          await executeRef.current(outcome.text)
+          if (!activeRef.current || controller.signal.aborted) return 'stopped'
+          await delay(REPLY_PAUSE_MS)
+          continue
         }
 
+        switch (outcome.error) {
+          case 'unavailable':
+          case 'network':
+          case 'language-not-supported':
+          case 'start-failed':
+            return 'fallback'
+          case 'not-allowed':
+          case 'service-not-allowed':
+            stopMic(
+              'Mic is blocked. Allow microphone access in your browser, then tap the mic again.',
+              8000,
+            )
+            return 'stopped'
+          case 'audio-capture':
+            stopMic('No microphone was found.', 8000)
+            return 'stopped'
+          case 'aborted':
+            return 'stopped'
+          case 'no-speech':
+          case 'timeout':
+          default:
+            failures += 1
+            if (failures >= 4) return 'fallback'
+            await delay(LOOP_PAUSE_MS)
+            break
+        }
+      }
+
+      return 'stopped'
+    },
+    [showStatus, stopMic],
+  )
+
+  const runWhisperLoop = useCallback(async () => {
+    let voice: VoiceModule
+
+    try {
+      showStatus('Allow the microphone if asked.', 0)
+      voice = await loadVoiceModule()
+      if (!activeRef.current) return
+
+      try {
+        const stream = await voice.openMicrophone(20000)
+        if (!activeRef.current) {
+          voice.stopMicrophone(stream)
+          return
+        }
+        streamRef.current = stream
+      } catch (error) {
+        if (!activeRef.current) return
+        const message =
+          micErrorMessage(error) ??
+          'I could not open the microphone. Tap the mic and try again.'
+        stopMic(message, 8000)
+        return
+      }
+
+      if (!modelLoadedRef.current) {
+        let lastPercent = -1
+        showStatus('Loading voice… 0% (first time only)', 0)
+        await voice.loadVoiceModel((progress) => {
+          if (!activeRef.current) return
+          const percent = progress.percent
+          if (typeof percent !== 'number' || percent === lastPercent) return
+          lastPercent = percent
+          showStatus(`Loading voice… ${percent}% (first time only)`, 0)
+        })
+        modelLoadedRef.current = true
+        if (!activeRef.current) return
+      }
+    } catch (error) {
+      console.error('Voice model failed to load', error)
+      if (activeRef.current) {
+        stopMic(
+          'The voice model could not load. Check your connection and tap the mic again.',
+          8000,
+        )
+      }
+      return
+    }
+
+    while (activeRef.current) {
+      const mic = streamRef.current
+      if (!mic) {
+        stopMic('The microphone stopped. Tap the mic to try again.', 8000)
+        break
+      }
+
+      const controller = new AbortController()
+      abortRef.current = controller
+      setListening(true)
+      showStatus('Listening… speak now.', 0)
+
+      let blob: Blob
+      try {
+        blob = await voice.recordCommand(mic, RECORD_MAX_MS, controller.signal)
+      } catch (error) {
+        setListening(false)
         if (!activeRef.current) break
-        await delay(LOOP_PAUSE_MS)
+
+        const message = micErrorMessage(error)
+        if (message) {
+          stopMic(message, 8000)
+          break
+        }
+        if (error instanceof DOMException && error.name === 'AbortError') break
+
+        showStatus('I could not use the microphone. Try again.', 4000)
+        await delay(600)
+        continue
+      } finally {
+        if (abortRef.current === controller) abortRef.current = null
+      }
+
+      if (!activeRef.current) break
+      setListening(false)
+      showStatus('Thinking…', 0)
+
+      try {
+        const transcript = await voice.transcribeAudio(blob)
+        if (!activeRef.current) break
+
+        if (!transcript) {
+          showStatus('I did not hear that. Try again.', 3000)
+        } else {
+          await executeRef.current(transcript)
+        }
+      } catch (error) {
+        if (!activeRef.current) break
+        console.error('Voice transcription failed', error)
+        showStatus('I could not understand that. Try again.', 4000)
+      }
+
+      if (!activeRef.current) break
+      await delay(REPLY_PAUSE_MS)
+    }
+  }, [showStatus, stopMic])
+
+  const runVoiceLoop = useCallback(async () => {
+    if (loopingRef.current) return
+    loopingRef.current = true
+
+    const controller = new AbortController()
+    speechAbortRef.current = controller
+
+    try {
+      // Fast path: the browser recognizer streams words instantly on Chrome,
+      // Edge and Safari. On any service error, switch to the offline model.
+      if (createSpeechRecognition()) {
+        const outcome = await runBrowserLoop(controller)
+        if (outcome === 'fallback' && activeRef.current) {
+          showStatus('Starting offline voice…', 0)
+          await runWhisperLoop()
+        }
+      } else {
+        await runWhisperLoop()
       }
     } finally {
+      if (speechAbortRef.current === controller) speechAbortRef.current = null
       loopingRef.current = false
       setListening(false)
     }
-  }, [showStatus, stopMic])
+  }, [runBrowserLoop, runWhisperLoop, showStatus])
 
   const toggleMic = useCallback(() => {
     if (activeRef.current) {
@@ -360,15 +587,15 @@ export function SiteAssistant() {
 
     activeRef.current = true
     setActive(true)
-    showStatus('Mic mode activated. Say a command.', 4000)
+    showStatus('Mic mode activated.', 2600)
     speak('Mic mode activated.')
 
     if (startRef.current) window.clearTimeout(startRef.current)
     startRef.current = window.setTimeout(() => {
       startRef.current = null
-      if (activeRef.current) void runMicLoop()
-    }, 1200)
-  }, [runMicLoop, showStatus, stopMic])
+      if (activeRef.current) void runVoiceLoop()
+    }, 1100)
+  }, [runVoiceLoop, showStatus, stopMic])
 
   useEffect(() => {
     return () => {
@@ -377,6 +604,7 @@ export function SiteAssistant() {
       if (startRef.current) window.clearTimeout(startRef.current)
       if (statusRef.current) window.clearTimeout(statusRef.current)
 
+      speechAbortRef.current?.abort()
       abortRef.current?.abort()
       if (streamRef.current) {
         streamRef.current.getTracks().forEach((track) => track.stop())
