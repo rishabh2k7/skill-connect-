@@ -128,13 +128,17 @@ not reachable, the assistant switches to an offline Whisper model (about
 100 MB, first time only, then cached in the browser). Audio stays on the
 device.
 
+The assistant waits for its spoken “Mic mode activated” greeting to finish
+before it starts listening, so it does not record its own voice.
+
 Common commands run through a fast local parser (open pages, search jobs and
-people, theme, save jobs, scroll, go back, start a job post, sign out). Other
-requests go to the site AI agent. The agent tries the `site-assistant` Edge
-Function when it is deployed with `AI_API_KEY`, `AI_MODEL` and optional
-`AI_BASE_URL`; without those it uses a public keyless model. Every AI action
-is checked before it runs, and the local parser still works if the AI is
-offline.
+people, reviews, theme, save jobs, scroll, go back, start a job post, sign
+out). Other requests go to the site AI agent. The agent tries the
+`site-assistant` Edge Function when it is deployed with `AI_API_KEY`,
+`AI_MODEL` and optional `AI_BASE_URL`; without those it uses a public keyless
+model. If no model answers, the assistant says the AI agent is offline or
+busy and lists simple commands that always work. Every AI action is checked
+before it runs.
 
 ## What works
 
@@ -143,6 +147,8 @@ offline.
 - Public job board with keyword, place, category, arrangement, employment
   type, experience and sort filters, plus pagination
 - Public people directory with keyword, skill, place and availability filters
+- Public reviews page where visitors can read reviews and add their own
+  (saved in the browser)
 - Job detail pages with save-to-account and worker applications, including an
   optional PDF/DOC/DOCX resume
 - Email/password sign-up and sign-in, with a worker or employer role

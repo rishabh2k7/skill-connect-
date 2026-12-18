@@ -10,7 +10,7 @@ import {
 const SYSTEM_PROMPT = `You are the Skill Connect site assistant. Turn the user's command into a short reply and a list of site actions. Return ONLY JSON, with no markdown: {"reply":"...","actions":[...]}. Use at most 4 actions.
 
 Allowed actions:
-1. {"type":"navigate","to":"/"} or "/jobs", "/workers", "/account", "/employer", "/employer/jobs/new", "/sign-in", "/about"
+1. {"type":"navigate","to":"/"} or "/jobs", "/workers", "/reviews", "/account", "/employer", "/employer/jobs/new", "/sign-in", "/about"
 2. {"type":"search_jobs","q":string,"category":slug,"location":string,"arrangement":"remote"|"hybrid"|"on-site","employment":"full-time"|"part-time"|"contract"|"freelance"|"temporary"|"internship"|"gig","experience":"none"|"entry"|"mid"|"senior","sort":"relevance"|"recent"|"pay-high"|"pay-low"|"title"}
 3. {"type":"find_workers","keyword":string,"skill":string,"location":string,"availability":string}
 4. {"type":"open_job","query":string}

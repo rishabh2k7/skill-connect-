@@ -11,7 +11,7 @@ import {
   type AssistantAction,
 } from '../lib/assistant'
 import { askSiteAgent } from '../lib/aiAgent'
-import { speak } from '../lib/speech'
+import { speakAsync } from '../lib/speech'
 import { errorMessage } from '../lib/ui'
 import {
   createSpeechRecognition,
@@ -191,7 +191,6 @@ export function SiteAssistant() {
   const abortRef = useRef<AbortController | null>(null)
   const speechAbortRef = useRef<AbortController | null>(null)
   const streamRef = useRef<MediaStream | null>(null)
-  const startRef = useRef<number | null>(null)
   const statusRef = useRef<number | null>(null)
   const executeRef = useRef<(text: string) => Promise<void>>(async () => {})
 
@@ -220,11 +219,6 @@ export function SiteAssistant() {
       activeRef.current = false
       setActive(false)
       setListening(false)
-
-      if (startRef.current) {
-        window.clearTimeout(startRef.current)
-        startRef.current = null
-      }
 
       speechAbortRef.current?.abort()
       speechAbortRef.current = null
@@ -364,12 +358,24 @@ export function SiteAssistant() {
 
       if (!plan.matched) {
         showStatus(`Heard “${transcript}”. Asking the agent…`, 0)
-        const aiPlan = await askSiteAgent(transcript, {
+        const result = await askSiteAgent(transcript, {
           pathname: pathnameRef.current,
           signedIn: signedInRef.current,
           role: roleRef.current,
         })
-        if (aiPlan) plan = aiPlan
+        if (result.plan) {
+          plan = result.plan
+        } else {
+          const hint =
+            'Try “find electrician jobs”, “go to jobs”, “show people in Kochi”, or “open reviews”.'
+          showStatus(
+            result.status === 'busy'
+              ? `The AI agent is busy right now. ${hint}`
+              : `The AI agent is offline right now. ${hint}`,
+            7500,
+          )
+          return
+        }
       }
 
       const notes = await runActions(plan.actions)
@@ -420,7 +426,10 @@ export function SiteAssistant() {
           case 'network':
           case 'language-not-supported':
           case 'start-failed':
-            return 'fallback'
+            failures += 1
+            if (failures >= 2) return 'fallback'
+            await delay(LOOP_PAUSE_MS)
+            break
           case 'not-allowed':
           case 'service-not-allowed':
             stopMic(
@@ -436,8 +445,6 @@ export function SiteAssistant() {
           case 'no-speech':
           case 'timeout':
           default:
-            failures += 1
-            if (failures >= 4) return 'fallback'
             await delay(LOOP_PAUSE_MS)
             break
         }
@@ -521,6 +528,11 @@ export function SiteAssistant() {
           break
         }
         if (error instanceof DOMException && error.name === 'AbortError') break
+        if (error instanceof DOMException && error.name === 'NoSpeechError') {
+          showStatus('I did not hear that. Try again.', 2600)
+          await delay(400)
+          continue
+        }
 
         showStatus('I could not use the microphone. Try again.', 4000)
         await delay(600)
@@ -588,20 +600,20 @@ export function SiteAssistant() {
     activeRef.current = true
     setActive(true)
     showStatus('Mic mode activated.', 2600)
-    speak('Mic mode activated.')
 
-    if (startRef.current) window.clearTimeout(startRef.current)
-    startRef.current = window.setTimeout(() => {
-      startRef.current = null
-      if (activeRef.current) void runVoiceLoop()
-    }, 1100)
+    // Wait for the spoken greeting to end first, so the mic does not record it.
+    void speakAsync('Mic mode activated.').then(() => {
+      if (!activeRef.current) return
+      return delay(300).then(() => {
+        if (activeRef.current) void runVoiceLoop()
+      })
+    })
   }, [runVoiceLoop, showStatus, stopMic])
 
   useEffect(() => {
     return () => {
       activeRef.current = false
 
-      if (startRef.current) window.clearTimeout(startRef.current)
       if (statusRef.current) window.clearTimeout(statusRef.current)
 
       speechAbortRef.current?.abort()

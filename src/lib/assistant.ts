@@ -218,7 +218,7 @@ const ARRANGEMENT_VALUES = ['remote', 'hybrid', 'on-site'] as const
 const EXPERIENCE_VALUES = ['none', 'entry', 'mid', 'senior'] as const
 const PAY_PERIODS = ['hour', 'day', 'week', 'month', 'year', 'project'] as const
 const SORT_VALUES = ['relevance', 'recent', 'pay-high', 'pay-low', 'title'] as const
-const ROUTES = ['/', '/jobs', '/workers', '/sign-in', '/account', '/employer', '/about']
+const ROUTES = ['/', '/jobs', '/workers', '/sign-in', '/account', '/employer', '/about', '/reviews']
 
 function escapeRegExp(value: string): string {
   return value.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')
@@ -344,7 +344,7 @@ export function planLocalCommand(input: string): AssistantPlan {
   }
 
   const simpleNav = text.match(
-    /^(?:please\s+)?(?:take me to|navigate to|go to|go|open|show(?: me)?|view)\s+(?:the\s+)?(jobs?|job board|people|workers|talent|employers?|employer dashboard|dashboard|account|my account|sign[- ]?in|log[- ]?in|about|home|home page|post a job|new job)(?:\s+(?:page|section|board|screen))?$/,
+    /^(?:please\s+)?(?:take me to|navigate to|go to|go|open|show(?: me)?|view)\s+(?:the\s+)?(jobs?|job board|people|workers|talent|employers?|employer dashboard|dashboard|account|my account|sign[- ]?in|log[- ]?in|about|home|home page|post a job|new job|reviews?|review page|feedback)(?:\s+(?:page|section|board|screen))?$/,
   )
   if (simpleNav) {
     const dest = simpleNav[1]
@@ -365,6 +365,9 @@ export function planLocalCommand(input: string): AssistantPlan {
     }
     if (/^about$/.test(dest)) {
       return plan('Opening the about page.', [{ type: 'navigate', to: '/about' }])
+    }
+    if (/^(reviews?|review page|feedback)$/.test(dest)) {
+      return plan('Opening the reviews page.', [{ type: 'navigate', to: '/reviews' }])
     }
     if (/^(home|home page)$/.test(dest)) {
       return plan('Going home.', [{ type: 'navigate', to: '/' }])
@@ -639,6 +642,10 @@ export function planLocalCommand(input: string): AssistantPlan {
 
   if (/\babout\b/.test(text)) {
     return plan('Opening the about page.', [{ type: 'navigate', to: '/about' }])
+  }
+
+  if (/\b(reviews?|review page|feedback|testimonials?)\b/.test(text)) {
+    return plan('Opening the reviews page.', [{ type: 'navigate', to: '/reviews' }])
   }
 
   if (/\b(sign in|log in|login)\b/.test(text)) {

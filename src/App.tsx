@@ -20,6 +20,7 @@ import Employer from './pages/Employer'
 import JobForm from './pages/JobForm'
 import Applicants from './pages/Applicants'
 import About from './pages/About'
+import Reviews from './pages/Reviews'
 import NotFound from './pages/NotFound'
 import './App.css'
 
@@ -57,6 +58,7 @@ export default function App() {
                 element={<Applicants />}
               />
               <Route path="about" element={<About />} />
+              <Route path="reviews" element={<Reviews />} />
               <Route path="*" element={<NotFound />} />
             </Route>
           </Routes>

@@ -7,12 +7,19 @@ export interface AgentContext {
   role: string
 }
 
+export type AgentStatus = 'ok' | 'busy' | 'offline'
+
+export interface AgentResult {
+  plan: AssistantPlan | null
+  status: AgentStatus
+}
+
 const AGENT_PROMPT = `You are the Skill Connect site agent. You control the site for the user and answer short questions about it. Return ONLY one JSON object with no markdown: {"reply":"...","actions":[...]}.
 
-Site facts: Skill Connect is a marketplace for everyday work. Workers find jobs at /jobs, search people at /workers, and manage saved jobs, applications and their profile at /account. Employers post a job at /employer/jobs/new and review jobs and applicants at /employer.
+Site facts: Skill Connect is a marketplace for everyday work. Workers find jobs at /jobs, search people at /workers, read or write reviews at /reviews, and manage saved jobs, applications and their profile at /account. Employers post a job at /employer/jobs/new and review jobs and applicants at /employer.
 
 Allowed actions (use at most 3):
-{"type":"navigate","to":"/"|"/jobs"|"/workers"|"/account"|"/employer"|"/employer/jobs/new"|"/sign-in"|"/about"}
+{"type":"navigate","to":"/"|"/jobs"|"/workers"|"/reviews"|"/account"|"/employer"|"/employer/jobs/new"|"/sign-in"|"/about"}
 {"type":"search_jobs","q":string,"category":slug,"location":string,"arrangement":"remote"|"hybrid"|"on-site","employment":"full-time"|"part-time"|"contract"|"freelance"|"temporary"|"internship"|"gig","experience":"none"|"entry"|"mid"|"senior","sort":"relevance"|"recent"|"pay-high"|"pay-low"|"title"}
 {"type":"find_workers","keyword":string,"skill":string,"location":string,"availability":string}
 {"type":"open_job","query":string}
@@ -59,11 +66,11 @@ async function askEdge(
   message: string,
   context: AgentContext,
   timeoutMs: number,
-): Promise<AssistantPlan | null> {
+): Promise<AgentResult> {
   const sb = getSupabase()
   if (!sb) {
     edgeAvailable = false
-    return null
+    return { plan: null, status: 'offline' }
   }
 
   try {
@@ -78,19 +85,20 @@ async function askEdge(
     ])
     if (!result || result.error || !result.data) {
       edgeAvailable = false
-      return null
+      return { plan: null, status: 'offline' }
     }
 
     const data = result.data as { ai?: boolean; reply?: unknown; actions?: unknown }
     if (!data.ai) {
       // The function is live but has no model key. Use the public agent.
       edgeAvailable = false
-      return null
+      return { plan: null, status: 'offline' }
     }
-    return parseAssistantPlan({ reply: data.reply, actions: data.actions })
+    const plan = parseAssistantPlan({ reply: data.reply, actions: data.actions })
+    return plan ? { plan, status: 'ok' } : { plan: null, status: 'offline' }
   } catch {
     edgeAvailable = false
-    return null
+    return { plan: null, status: 'offline' }
   }
 }
 
@@ -101,7 +109,7 @@ async function askPublicModel(
   message: string,
   context: AgentContext,
   timeoutMs: number,
-): Promise<AssistantPlan | null> {
+): Promise<AgentResult> {
   const controller = new AbortController()
   const timer = window.setTimeout(() => controller.abort(), timeoutMs)
 
@@ -130,13 +138,18 @@ async function askPublicModel(
       }),
     })
 
-    if (!response.ok) return null
+    if (response.status === 402 || response.status === 429) {
+      return { plan: null, status: 'busy' }
+    }
+    if (!response.ok) return { plan: null, status: 'offline' }
+
     const payload: unknown = await response.json().catch(() => null)
     const content = readOpenAiContent(payload)
-    if (!content) return null
-    return parseAssistantPlan(extractJson(content))
+    if (!content) return { plan: null, status: 'offline' }
+    const plan = parseAssistantPlan(extractJson(content))
+    return plan ? { plan, status: 'ok' } : { plan: null, status: 'offline' }
   } catch {
-    return null
+    return { plan: null, status: 'offline' }
   } finally {
     window.clearTimeout(timer)
   }
@@ -146,28 +159,33 @@ async function askPublicAgent(
   message: string,
   context: AgentContext,
   timeoutMs: number,
-): Promise<AssistantPlan | null> {
+): Promise<AgentResult> {
   const perTry = Math.min(timeoutMs, 9000)
+  let sawBusy = false
+
   for (const model of PUBLIC_MODELS) {
-    const plan = await askPublicModel(model, message, context, perTry)
-    if (plan) return plan
+    const result = await askPublicModel(model, message, context, perTry)
+    if (result.status === 'ok' && result.plan) return result
+    if (result.status === 'busy') sawBusy = true
   }
-  return null
+
+  return { plan: null, status: sawBusy ? 'busy' : 'offline' }
 }
 
 /**
  * The site's AI agent. It turns a spoken command into a short reply and a
  * validated list of site actions. It tries the Supabase proxy first (when a
- * model key is configured) and falls back to a public keyless model.
+ * model key is configured) and falls back to a public keyless model. When no
+ * model answers it reports "busy" (rate limited) or "offline" (unreachable).
  */
 export async function askSiteAgent(
   message: string,
   context: AgentContext,
   timeoutMs = 14000,
-): Promise<AssistantPlan | null> {
+): Promise<AgentResult> {
   if (edgeAvailable) {
-    const plan = await askEdge(message, context, timeoutMs)
-    if (plan) return plan
+    const edgeResult = await askEdge(message, context, timeoutMs)
+    if (edgeResult.status === 'ok' && edgeResult.plan) return edgeResult
   }
   return askPublicAgent(message, context, timeoutMs)
 }

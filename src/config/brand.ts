@@ -13,6 +13,7 @@ export const nav = {
     { label: 'JOBS', to: '/jobs' },
     { label: 'PEOPLE', to: '/workers' },
     { label: 'EMPLOYERS', to: '/employer' },
+    { label: 'REVIEWS', to: '/reviews' },
   ],
   post: { label: 'POST A JOB', to: '/employer/jobs/new' },
   signIn: { label: 'SIGN IN', to: '/sign-in' },
@@ -23,6 +24,7 @@ export const footer = [
   { label: 'About', to: '/about' },
   { label: 'Browse jobs', to: '/jobs' },
   { label: 'Find people', to: '/workers' },
+  { label: 'Reviews', to: '/reviews' },
   { label: 'Post a job', to: '/employer/jobs/new' },
   { label: 'Account', to: '/account' },
 ] as const

@@ -210,6 +210,7 @@ export async function recordCommand(
   return await new Promise<Blob>((resolve, reject) => {
     let finished = false
     let monitor = 0
+    const useAnalyser = Boolean(analyser && samples)
     const minMs = Math.min(1400, durationMs)
     const silenceMs = 900
     let speechStarted = false
@@ -270,6 +271,10 @@ export async function recordCommand(
       if (finished) return
       finished = true
       cleanup()
+      if (useAnalyser && !speechStarted) {
+        reject(new DOMException('No speech was detected.', 'NoSpeechError'))
+        return
+      }
       if (!chunks.length) {
         reject(new Error('No audio was captured.'))
         return
