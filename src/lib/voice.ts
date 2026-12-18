@@ -226,9 +226,10 @@ export async function recordCommand(
     let monitor = 0
     const useAnalyser = Boolean(analyser && samples)
     const minMs = Math.min(1400, durationMs)
-    const silenceMs = 900
+    const silenceMs = 850
     let speechStarted = false
     let lastVoiceAt = 0
+    let noiseFloor = 0.01
     const startedAt = performance.now()
 
     const stop = () => {
@@ -260,11 +261,20 @@ export async function recordCommand(
         }
         const rms = Math.sqrt(sum / samples.length)
         const now = performance.now()
-        if (rms > 0.014) {
+        const elapsed = now - startedAt
+
+        // Learn the room noise for the first 300 ms, then listen just above it.
+        if (elapsed < 300) {
+          noiseFloor = Math.min(0.025, Math.max(0.001, rms))
+          return
+        }
+
+        const threshold = Math.max(0.003, Math.min(0.03, noiseFloor * 2.5))
+        if (rms > threshold) {
           speechStarted = true
           lastVoiceAt = now
         }
-        if (speechStarted && now - startedAt > minMs && now - lastVoiceAt > silenceMs) {
+        if (speechStarted && elapsed > minMs && now - lastVoiceAt > silenceMs) {
           stop()
         }
       }, 70)

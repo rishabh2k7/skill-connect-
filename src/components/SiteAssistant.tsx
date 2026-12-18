@@ -90,6 +90,7 @@ function recognizeOnce(
 
     let settled = false
     let timer = 0
+    let bestInterim = ''
 
     const finish = (outcome: BrowserOutcome) => {
       if (settled) return
@@ -122,7 +123,10 @@ function recognizeOnce(
         if (result?.isFinal) finalText += text
         else interimText += text
       }
-      if (interimText.trim()) onInterim(interimText.trim())
+      if (interimText.trim()) {
+        bestInterim = interimText.trim()
+        onInterim(bestInterim)
+      }
       if (finalText.trim()) {
         const text = finalText.trim()
         try {
@@ -139,7 +143,8 @@ function recognizeOnce(
     }
 
     recognition.onend = () => {
-      finish({ error: 'no-speech' })
+      // Some browsers end with only an interim result. Keep the words the user said.
+      finish(bestInterim ? { text: bestInterim } : { error: 'no-speech' })
     }
 
     signal.addEventListener('abort', onAbort, { once: true })
@@ -149,6 +154,15 @@ function recognizeOnce(
     }
 
     timer = window.setTimeout(() => {
+      if (bestInterim) {
+        finish({ text: bestInterim })
+        try {
+          recognition.abort()
+        } catch {
+          // The recognizer can already be closed.
+        }
+        return
+      }
       try {
         recognition.abort()
       } catch {
@@ -398,9 +412,53 @@ export function SiteAssistant() {
     executeRef.current = executeCommand
   })
 
+  /** Opens the microphone with auto gain, so quiet speech is still detected. */
+  const ensureMicStream = useCallback(async (): Promise<boolean> => {
+    const current = streamRef.current
+    if (current?.getAudioTracks().some((track) => track.readyState === 'live')) {
+      return true
+    }
+    streamRef.current = null
+
+    if (!navigator.mediaDevices?.getUserMedia) {
+      stopMic('Microphone access is not supported in this browser.', 8000)
+      return false
+    }
+
+    try {
+      const stream = await navigator.mediaDevices.getUserMedia({
+        audio: {
+          echoCancellation: true,
+          noiseSuppression: true,
+          autoGainControl: true,
+        },
+      })
+      if (!activeRef.current) {
+        stream.getTracks().forEach((track) => track.stop())
+        return false
+      }
+      if (!stream.getAudioTracks().length) {
+        stream.getTracks().forEach((track) => track.stop())
+        stopMic('No microphone was found.', 8000)
+        return false
+      }
+      streamRef.current = stream
+      return true
+    } catch (error) {
+      if (!activeRef.current) return false
+      stopMic(
+        micErrorMessage(error) ??
+          'I could not open the microphone. Tap the mic and try again.',
+        8000,
+      )
+      return false
+    }
+  }, [stopMic])
+
   const runBrowserLoop = useCallback(
     async (controller: AbortController): Promise<'fallback' | 'stopped'> => {
       let failures = 0
+      let silent = 0
 
       while (activeRef.current && !controller.signal.aborted) {
         setListening(true)
@@ -421,6 +479,7 @@ export function SiteAssistant() {
 
         if ('text' in outcome) {
           failures = 0
+          silent = 0
           await executeRef.current(outcome.text)
           if (!activeRef.current || controller.signal.aborted) return 'stopped'
           await delay(REPLY_PAUSE_MS)
@@ -451,6 +510,9 @@ export function SiteAssistant() {
           case 'no-speech':
           case 'timeout':
           default:
+            silent += 1
+            // If the browser recognizer hears nothing again and again, use the mic model.
+            if (silent >= 3) return 'fallback'
             await delay(LOOP_PAUSE_MS)
             break
         }
@@ -469,21 +531,7 @@ export function SiteAssistant() {
       voice = await loadVoiceModule()
       if (!activeRef.current) return
 
-      try {
-        const stream = await voice.openMicrophone(20000)
-        if (!activeRef.current) {
-          voice.stopMicrophone(stream)
-          return
-        }
-        streamRef.current = stream
-      } catch (error) {
-        if (!activeRef.current) return
-        const message =
-          micErrorMessage(error) ??
-          'I could not open the microphone. Tap the mic and try again.'
-        stopMic(message, 8000)
-        return
-      }
+      if (!(await ensureMicStream())) return
 
       if (!modelLoadedRef.current) {
         let lastPercent = -1
@@ -569,7 +617,7 @@ export function SiteAssistant() {
       if (!activeRef.current) break
       await delay(REPLY_PAUSE_MS)
     }
-  }, [showStatus, stopMic])
+  }, [ensureMicStream, showStatus, stopMic])
 
   const runVoiceLoop = useCallback(async () => {
     if (loopingRef.current) return
@@ -579,8 +627,14 @@ export function SiteAssistant() {
     speechAbortRef.current = controller
 
     try {
+      // Open the microphone first, so a blocked or missing mic fails at once.
+      showStatus('Allow the microphone if asked.', 0)
+      if (!(await ensureMicStream())) return
+      if (!activeRef.current) return
+
       // Fast path: the browser recognizer streams words instantly on Chrome,
-      // Edge and Safari. On any service error, switch to the offline model.
+      // Edge and Safari. On a service error or repeated silence, switch to
+      // the local model.
       if (createSpeechRecognition()) {
         const outcome = await runBrowserLoop(controller)
         if (outcome === 'fallback' && activeRef.current) {
@@ -595,7 +649,7 @@ export function SiteAssistant() {
       loopingRef.current = false
       setListening(false)
     }
-  }, [runBrowserLoop, runWhisperLoop, showStatus])
+  }, [ensureMicStream, runBrowserLoop, runWhisperLoop, showStatus])
 
   const toggleMic = useCallback(() => {
     if (activeRef.current) {

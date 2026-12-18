@@ -334,7 +334,12 @@ function plan(value: string, actions: AssistantAction[]): AssistantPlan {
 
 export function planLocalCommand(input: string): AssistantPlan {
   const raw = input.trim()
-  const text = raw.toLowerCase().replace(/\s+/g, ' ')
+  // Speech engines often add a full stop or a comma to the transcript.
+  const text = raw
+    .toLowerCase()
+    .replace(/[.!?;:]+/g, ' ')
+    .replace(/\s+/g, ' ')
+    .trim()
 
   if (!text) {
     return fallback('Type a command, for example “find electrician jobs” or “show people in Kochi”.')
@@ -660,6 +665,52 @@ export function planLocalCommand(input: string): AssistantPlan {
 
   if (/\b(home|start page|beginning)\b/.test(text)) {
     return plan('Going home.', [{ type: 'navigate', to: '/' }])
+  }
+
+  // Spoken search commands work without the AI agent. Any leftover words
+  // become a job keyword search, so “find the light” still does something useful.
+  const spokenSearch = text.match(
+    /^(?:please\s+)?(?:find|search(?:\s+for)?|look\s+for|show(?:\s+me)?|get(?:\s+me)?|i\s+(?:need|want)|any|some)\s+(.+)$/,
+  )
+  if (spokenSearch) {
+    const query = spokenSearch[1]
+    const parsed = parseNaturalLanguage(query)
+    const spokenCategory = findCategory(query)
+    const location = parsed.filters.location ?? extractPlace(query)
+
+    let keyword = parsed.residual
+    if (spokenCategory) {
+      for (const term of spokenCategory.terms) {
+        keyword = keyword.replace(new RegExp(`\\b${escapeRegExp(term)}\\b`, 'gi'), ' ')
+      }
+    }
+    keyword = normalizeKeyword(
+      keyword.replace(
+        /\b(find|search|look|look for|show|me|get|please|some|any|a|an|the|i|need|want|for|jobs?|work|roles?|listings?|people|person|profiles?|workers?)\b/g,
+        ' ',
+      ),
+    )
+
+    if (!keyword && !spokenCategory && !location) {
+      return plan('Opening the job board.', [{ type: 'navigate', to: '/jobs' }])
+    }
+
+    const parts = [
+      location ? `in ${location}` : '',
+      keyword ? `for “${keyword}”` : '',
+    ]
+      .filter(Boolean)
+      .join(' ')
+
+    return plan(`Opening jobs${parts ? ` ${parts}` : ''}.`, [
+      {
+        type: 'search_jobs',
+        q: keyword || undefined,
+        category: spokenCategory?.slug,
+        location: location || undefined,
+        ...parsed.filters,
+      },
+    ])
   }
 
   return fallback(
